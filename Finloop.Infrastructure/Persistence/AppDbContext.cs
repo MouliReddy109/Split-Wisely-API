@@ -26,6 +26,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<ActivityLog> ActivityLogs => Set<ActivityLog>();
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
     public DbSet<UserEmailSettings> UserEmailSettings => Set<UserEmailSettings>();
+    public DbSet<SettlementApprovalPreference> SettlementApprovalPreferences => Set<SettlementApprovalPreference>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -80,6 +81,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<RecurringPayment>().HasIndex(r => new { r.UserId, r.NextDueDate });
         builder.Entity<ActivityLog>().HasIndex(a => new { a.UserId, a.CreatedAt });
         builder.Entity<IdempotencyRecord>().HasIndex(i => new { i.UserId, i.IdempotencyKey }).IsUnique();
+        builder.Entity<SettlementApprovalPreference>().HasIndex(p => new { p.GroupId, p.ReceiverUserId, p.PayerUserId });
 
         builder.Entity<Expense>()
             .HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.PaidByUserId).OnDelete(DeleteBehavior.Restrict);

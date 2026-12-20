@@ -21,6 +21,12 @@ public record CreateSettlementRequest(
     string Method = "UPI"
 );
 
+public record UpdateSettlementApprovalPreferencesRequest(
+    Guid GroupId,
+    bool AllMembersAutoApprove,
+    Dictionary<Guid, bool>? MemberOverrides = null
+);
+
 [Authorize]
 [ApiController]
 [ApiVersion("1.0")]
@@ -113,6 +119,19 @@ public class SettlementsController : ControllerBase
             ? "INR"
             : req.Currency.Trim().ToUpperInvariant();
 
+        var approverId = req.FromUserId == uid ? req.ToUserId : req.FromUserId;
+        var autoApprove = false;
+        if (req.GroupId.HasValue && req.FromUserId == uid)
+        {
+            var prefs = await _db.SettlementApprovalPreferences
+                .AsNoTracking()
+                .Where(p => p.GroupId == req.GroupId.Value && p.ReceiverUserId == approverId)
+                .ToListAsync();
+            var memberRule = prefs.FirstOrDefault(p => p.PayerUserId == uid);
+            var groupRule = prefs.FirstOrDefault(p => p.PayerUserId == null);
+            autoApprove = memberRule?.AutoApprove ?? groupRule?.AutoApprove ?? false;
+        }
+
         var settlement = new Settlement
         {
             GroupId = req.GroupId,
@@ -121,14 +140,15 @@ public class SettlementsController : ControllerBase
             AmountPaise = req.AmountPaise,
             Currency = currency,
             Method = method,
-            Status = "pending",
+            Status = autoApprove ? "completed" : "pending",
             CreatedByUserId = uid,
+            ReviewedByUserId = autoApprove ? approverId : null,
+            ReviewedAt = autoApprove ? DateTime.UtcNow : null,
             SettledAt = DateTime.UtcNow,
         };
 
         _db.Settlements.Add(settlement);
 
-        var approverId = req.FromUserId == uid ? req.ToUserId : req.FromUserId;
         var userNames = await _db.Users
             .AsNoTracking()
             .Where(u => u.Id == uid || u.Id == approverId)
@@ -136,17 +156,21 @@ public class SettlementsController : ControllerBase
 
         var actorName = userNames.TryGetValue(uid, out var an) ? an : "Member";
         var approverName = userNames.TryGetValue(approverId, out var apn) ? apn : "Member";
-        var subtitle = string.IsNullOrWhiteSpace(groupName)
-            ? $"Sent to {approverName} for approval via {method}"
-            : $"Sent in {groupName} to {approverName} for approval via {method}";
+        var subtitle = autoApprove
+            ? (string.IsNullOrWhiteSpace(groupName)
+                ? $"Paid {approverName} via {method}"
+                : $"Paid {approverName} in {groupName} via {method}")
+            : (string.IsNullOrWhiteSpace(groupName)
+                ? $"Sent to {approverName} for approval via {method}"
+                : $"Sent in {groupName} to {approverName} for approval via {method}");
 
         _db.ActivityLogs.Add(new ActivityLog
         {
             UserId = uid,
             GroupId = req.GroupId,
             SettlementId = settlement.Id,
-            Action = "settlement_added",
-            Title = "Sent settlement for approval",
+            Action = autoApprove ? "settlement_approved" : "settlement_added",
+            Title = autoApprove ? "Settlement completed" : "Sent settlement for approval",
             Subtitle = subtitle,
             AmountPaise = req.AmountPaise,
             Currency = currency,
@@ -158,8 +182,8 @@ public class SettlementsController : ControllerBase
             UserId = approverId,
             GroupId = req.GroupId,
             SettlementId = settlement.Id,
-            Action = "settlement_added",
-            Title = "Settlement pending approval",
+            Action = autoApprove ? "settlement_approved" : "settlement_added",
+            Title = autoApprove ? "Settlement received" : "Settlement pending approval",
             Subtitle = string.IsNullOrWhiteSpace(groupName)
                 ? $"{actorName} sent a settlement via {method}"
                 : $"{actorName} sent a settlement in {groupName} via {method}",
@@ -177,10 +201,12 @@ public class SettlementsController : ControllerBase
             .FirstOrDefaultAsync();
 
         var major = (req.AmountPaise / 100m).ToString("0.##");
-        var title = string.IsNullOrWhiteSpace(groupName)
-            ? "Settlement approval needed"
-            : $"Settlement approval in {groupName}";
-        var body = $"{actorName} sent a {currency} {major} settlement via {method} for your approval.";
+        var title = autoApprove
+            ? (string.IsNullOrWhiteSpace(groupName) ? "Settlement received" : $"Settlement in {groupName}")
+            : (string.IsNullOrWhiteSpace(groupName) ? "Settlement approval needed" : $"Settlement approval in {groupName}");
+        var body = autoApprove
+            ? $"{actorName} recorded a {currency} {major} settlement via {method} (auto-approved)."
+            : $"{actorName} sent a {currency} {major} settlement via {method} for your approval.";
         if (!string.IsNullOrWhiteSpace(approverToken))
         {
             await _expoPush.SendToUsersAsync(
@@ -200,7 +226,79 @@ public class SettlementsController : ControllerBase
                 body);
         }
 
-        return Ok(ApiResponse<Settlement>.Ok(settlement, "Settlement sent for approval"));
+        return Ok(ApiResponse<Settlement>.Ok(settlement, autoApprove ? "Settlement completed" : "Settlement sent for approval"));
+    }
+
+    [HttpGet("preferences")]
+    public async Task<ActionResult<ApiResponse<object>>> GetPreferences([FromQuery] Guid groupId)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var rows = await _db.SettlementApprovalPreferences
+            .AsNoTracking()
+            .Where(p => p.GroupId == groupId && p.ReceiverUserId == uid)
+            .ToListAsync();
+
+        var groupRule = rows.FirstOrDefault(p => p.PayerUserId == null);
+        var memberOverrides = rows
+            .Where(p => p.PayerUserId.HasValue)
+            .ToDictionary(p => p.PayerUserId!.Value.ToString(), p => p.AutoApprove);
+
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            allMembersAutoApprove = groupRule?.AutoApprove ?? false,
+            memberOverrides,
+        }));
+    }
+
+    [HttpPut("preferences")]
+    public async Task<ActionResult<ApiResponse<object>>> UpdatePreferences([FromBody] UpdateSettlementApprovalPreferencesRequest req)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var existing = await _db.SettlementApprovalPreferences
+            .Where(p => p.GroupId == req.GroupId && p.ReceiverUserId == uid)
+            .ToListAsync();
+
+        var groupRule = existing.FirstOrDefault(p => p.PayerUserId == null);
+        if (groupRule == null)
+        {
+            groupRule = new SettlementApprovalPreference
+            {
+                GroupId = req.GroupId,
+                ReceiverUserId = uid,
+                PayerUserId = null,
+            };
+            _db.SettlementApprovalPreferences.Add(groupRule);
+        }
+        groupRule.AutoApprove = req.AllMembersAutoApprove;
+        groupRule.UpdatedAt = DateTime.UtcNow;
+
+        if (req.MemberOverrides != null)
+        {
+            foreach (var (payerId, autoApprove) in req.MemberOverrides)
+            {
+                if (payerId == Guid.Empty || payerId == uid) continue;
+                var row = existing.FirstOrDefault(p => p.PayerUserId == payerId);
+                if (row == null)
+                {
+                    row = new SettlementApprovalPreference
+                    {
+                        GroupId = req.GroupId,
+                        ReceiverUserId = uid,
+                        PayerUserId = payerId,
+                    };
+                    _db.SettlementApprovalPreferences.Add(row);
+                }
+                row.AutoApprove = autoApprove;
+                row.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+
+        await _db.SaveChangesAsync();
+        return Ok(ApiResponse<object>.Ok(new
+        {
+            allMembersAutoApprove = req.AllMembersAutoApprove,
+            memberOverrides = req.MemberOverrides ?? new Dictionary<Guid, bool>(),
+        }, "Settlement approval preferences updated"));
     }
 
     [HttpPost("{id:guid}/approve")]

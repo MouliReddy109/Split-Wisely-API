@@ -836,6 +836,34 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
                     b.ToTable("Settlements");
                 });
 
+            modelBuilder.Entity("Finloop.Domain.Entities.SettlementApprovalPreference", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AutoApprove")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("PayerUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ReceiverUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupId", "ReceiverUserId", "PayerUserId");
+
+                    b.ToTable("SettlementApprovalPreferences");
+                });
+
             modelBuilder.Entity("Finloop.Domain.Entities.UserEmailSettings", b =>
                 {
                     b.Property<Guid>("UserId")

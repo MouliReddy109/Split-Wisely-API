@@ -148,3 +148,13 @@ public class UserEmailSettings
     public bool MajorProductUpdates { get; set; } = true;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+public class SettlementApprovalPreference
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid GroupId { get; set; }
+    public Guid ReceiverUserId { get; set; }
+    public Guid? PayerUserId { get; set; }
+    public bool AutoApprove { get; set; } = false;
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
