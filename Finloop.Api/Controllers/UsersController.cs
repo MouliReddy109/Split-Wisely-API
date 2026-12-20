@@ -72,12 +72,11 @@ public class UsersController : ControllerBase
         var uid = _currentUser.UserId!.Value;
         var s = await _db.UserEmailSettings.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == uid);
         var dto = s == null
-            ? new EmailSettingsDto(false, false, false, false, true, true, true, true)
+            ? new EmailSettingsDto(false, false, false, true, true, true, true)
             : new EmailSettingsDto(
                 s.AddedToGroup,
                 s.ExpenseAdded,
                 s.ExpenseEditedOrDeleted,
-                s.ExpenseCommented,
                 s.ExpenseDue,
                 s.SomeonePaysMe,
                 s.MonthlySummary,
@@ -100,7 +99,6 @@ public class UsersController : ControllerBase
         s.AddedToGroup = req.AddedToGroup;
         s.ExpenseAdded = req.ExpenseAdded;
         s.ExpenseEditedOrDeleted = req.ExpenseEditedOrDeleted;
-        s.ExpenseCommented = req.ExpenseCommented;
         s.ExpenseDue = req.ExpenseDue;
         s.SomeonePaysMe = req.SomeonePaysMe;
         s.MonthlySummary = req.MonthlySummary;

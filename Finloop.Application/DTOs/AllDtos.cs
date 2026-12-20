@@ -48,7 +48,6 @@ public record EmailSettingsDto(
     bool AddedToGroup,
     bool ExpenseAdded,
     bool ExpenseEditedOrDeleted,
-    bool ExpenseCommented,
     bool ExpenseDue,
     bool SomeonePaysMe,
     bool MonthlySummary,

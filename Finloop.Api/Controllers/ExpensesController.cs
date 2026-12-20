@@ -207,6 +207,12 @@ public class ExpensesController : ControllerBase
             .FirstOrDefaultAsync(e => e.Id == id && (e.CreatedBy == uid || e.PaidByUserId == uid))
             ?? throw new NotFoundException("Expense not found.");
 
+        var oldTitle = expense.Title;
+        var oldAmountPaise = expense.AmountPaise;
+        var oldCurrency = expense.Currency;
+        var oldCategory = expense.Category;
+        var oldDate = expense.ExpenseDate;
+
         expense.GroupId = req.GroupId;
         expense.PaidByUserId = req.PaidByUserId == Guid.Empty ? uid : req.PaidByUserId;
         expense.Title = req.Title.Trim();
@@ -262,6 +268,17 @@ public class ExpensesController : ControllerBase
 
         if (expense.GroupId.HasValue)
         {
+            var changes = new List<string>();
+            if (!string.Equals(oldTitle, expense.Title, StringComparison.Ordinal))
+                changes.Add($"Title: \"{oldTitle}\" -> \"{expense.Title}\"");
+            if (oldAmountPaise != expense.AmountPaise || !string.Equals(oldCurrency, expense.Currency, StringComparison.OrdinalIgnoreCase))
+                changes.Add($"Amount: {oldCurrency} {(oldAmountPaise / 100m):0.##} -> {expense.Currency} {(expense.AmountPaise / 100m):0.##}");
+            if (!string.Equals(oldCategory, expense.Category, StringComparison.OrdinalIgnoreCase))
+                changes.Add($"Category: {oldCategory} -> {expense.Category}");
+            if (oldDate.Date != expense.ExpenseDate.Date)
+                changes.Add($"Date: {oldDate:dd MMM yyyy} -> {expense.ExpenseDate:dd MMM yyyy}");
+            var changesSummary = changes.Count > 0 ? string.Join("; ", changes) : null;
+
             var major = (expense.AmountPaise / 100m).ToString("0.##");
             await NotifyGroupMembersAsync(
                 expense.GroupId,
@@ -278,7 +295,8 @@ public class ExpensesController : ControllerBase
                     expense.ExpenseDate,
                     expense.Notes,
                     expense.ReceiptCount,
-                    "Updated"));
+                    "Updated",
+                    changesSummary));
         }
 
         return Ok(ApiResponse<Expense>.Ok(expense, "Expense updated"));
@@ -332,7 +350,8 @@ public class ExpensesController : ControllerBase
         DateTime ExpenseDate,
         string? Notes,
         int ReceiptCount,
-        string ActionLabel);
+        string ActionLabel,
+        string? ChangesSummary = null);
 
     private async Task NotifyGroupMembersAsync(
         Guid? groupId,
@@ -389,6 +408,8 @@ public class ExpensesController : ControllerBase
                         $"Category: {ticket.Category}",
                         $"Date: {ticket.ExpenseDate:dd MMM yyyy}",
                     };
+                    if (!string.IsNullOrWhiteSpace(ticket.ChangesSummary))
+                        lines.Add($"Changes: {ticket.ChangesSummary}");
                     if (!string.IsNullOrWhiteSpace(ticket.Notes))
                         lines.Add($"Notes: {ticket.Notes}");
                     if (ticket.ReceiptCount > 0)
