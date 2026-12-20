@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Finloop.Api.Authorization;
+using Finloop.Api.Services;
 using Finloop.Application.Common;
 using Finloop.Application.DTOs;
 using Finloop.Application.Interfaces;
@@ -24,10 +25,11 @@ public class ExpensesController : ControllerBase
     private readonly ICurrentUserService _currentUser;
     private readonly IValidator<CreateExpenseRequest> _validator;
     private readonly IExpoPushService _expoPush;
+    private readonly IEmailNotificationDispatcher _emailDispatcher;
 
-    public ExpensesController(AppDbContext db, ICurrentUserService currentUser, IValidator<CreateExpenseRequest> validator, IExpoPushService expoPush)
+    public ExpensesController(AppDbContext db, ICurrentUserService currentUser, IValidator<CreateExpenseRequest> validator, IExpoPushService expoPush, IEmailNotificationDispatcher emailDispatcher)
     {
-        _db = db; _currentUser = currentUser; _validator = validator; _expoPush = expoPush;
+        _db = db; _currentUser = currentUser; _validator = validator; _expoPush = expoPush; _emailDispatcher = emailDispatcher;
     }
 
     [HttpGet]
@@ -256,7 +258,8 @@ public class ExpensesController : ControllerBase
                 uid,
                 "Expense updated",
                 $"\"{expense.Title}\" ({expense.Currency} {major}) was updated.",
-                expense.Id);
+                expense.Id,
+                isEditOrDelete: true);
         }
 
         return Ok(ApiResponse<Expense>.Ok(expense, "Expense updated"));
@@ -282,25 +285,42 @@ public class ExpensesController : ControllerBase
                 deletedGroupId,
                 uid,
                 "Expense deleted",
-                $"\"{deletedTitle}\" ({deletedCurrency} {major}) was removed.");
+                $"\"{deletedTitle}\" ({deletedCurrency} {major}) was removed.",
+                isEditOrDelete: true);
         }
 
         return Ok(ApiResponse<object>.Ok(new { }, "Expense deleted"));
     }
 
-    private async Task NotifyGroupMembersAsync(Guid? groupId, Guid actorId, string title, string body, Guid? expenseId = null)
+    private async Task NotifyGroupMembersAsync(Guid? groupId, Guid actorId, string title, string body, Guid? expenseId = null, bool isEditOrDelete = false)
     {
         if (!groupId.HasValue) return;
         try
         {
-            var tokens = await _db.GroupMembers.AsNoTracking()
-                .Where(gm => gm.GroupId == groupId.Value && gm.UserId != actorId && gm.User.ExpoPushToken != null)
-                .Select(gm => gm.User.ExpoPushToken!)
-                .Distinct()
+            var members = await _db.GroupMembers.AsNoTracking()
+                .Where(gm => gm.GroupId == groupId.Value && gm.UserId != actorId)
+                .Select(gm => new { gm.UserId, gm.User.ExpoPushToken })
                 .ToListAsync();
+
+            var tokens = members
+                .Where(m => !string.IsNullOrWhiteSpace(m.ExpoPushToken))
+                .Select(m => m.ExpoPushToken!)
+                .Distinct()
+                .ToList();
             if (tokens.Count > 0)
             {
                 await _expoPush.SendToUsersAsync(tokens, title, body, "expenses", new { route = $"/groups/{groupId.Value}", expenseId });
+            }
+
+            var memberIds = members.Select(m => m.UserId).Distinct().ToList();
+            if (memberIds.Count > 0)
+            {
+                await _emailDispatcher.NotifyUsersByPreferenceAsync(
+                    memberIds,
+                    s => isEditOrDelete ? s.ExpenseEditedOrDeleted : s.ExpenseAdded,
+                    $"Split Wisely: {title}",
+                    title,
+                    body);
             }
         }
         catch { }

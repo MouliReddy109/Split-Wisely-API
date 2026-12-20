@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Finloop.Api.Authorization;
+using Finloop.Api.Services;
 using Finloop.Application.Common;
 using Finloop.Application.Interfaces;
 using Finloop.Domain.Constants;
@@ -29,15 +30,18 @@ public class SettlementsController : ControllerBase
     private readonly AppDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly IExpoPushService _expoPush;
+    private readonly IEmailNotificationDispatcher _emailDispatcher;
 
     public SettlementsController(
         AppDbContext db,
         ICurrentUserService currentUser,
-        IExpoPushService expoPush)
+        IExpoPushService expoPush,
+        IEmailNotificationDispatcher emailDispatcher)
     {
         _db = db;
         _currentUser = currentUser;
         _expoPush = expoPush;
+        _emailDispatcher = emailDispatcher;
     }
 
     [HttpGet]
@@ -172,19 +176,28 @@ public class SettlementsController : ControllerBase
             .Select(u => u.ExpoPushToken)
             .FirstOrDefaultAsync();
 
+        var major = (req.AmountPaise / 100m).ToString("0.##");
+        var title = string.IsNullOrWhiteSpace(groupName)
+            ? "Settlement approval needed"
+            : $"Settlement approval in {groupName}";
+        var body = $"{actorName} sent a {currency} {major} settlement via {method} for your approval.";
         if (!string.IsNullOrWhiteSpace(approverToken))
         {
-            var major = (req.AmountPaise / 100m).ToString("0.##");
-            var title = string.IsNullOrWhiteSpace(groupName)
-                ? "Settlement approval needed"
-                : $"Settlement approval in {groupName}";
-            var body = $"{actorName} sent a {currency} {major} settlement via {method} for your approval.";
             await _expoPush.SendToUsersAsync(
                 new[] { approverToken },
                 title,
                 body,
                 "expenses",
                 new { route = req.GroupId.HasValue ? $"/groups/{req.GroupId.Value}" : "/(tabs)/activity" });
+        }
+        if (approverId != Guid.Empty && approverId != uid)
+        {
+            await _emailDispatcher.NotifyUsersByPreferenceAsync(
+                new[] { approverId },
+                s => s.SomeonePaysMe,
+                $"Split Wisely: {title}",
+                title,
+                body);
         }
 
         return Ok(ApiResponse<Settlement>.Ok(settlement, "Settlement sent for approval"));
@@ -317,19 +330,28 @@ public class SettlementsController : ControllerBase
                 .Select(u => u.ExpoPushToken)
                 .FirstOrDefaultAsync();
 
+            var major = (settlement.AmountPaise / 100m).ToString("0.##");
+            var title = string.IsNullOrWhiteSpace(groupName)
+                ? $"Settlement {actionLabel}"
+                : $"Settlement {actionLabel} in {groupName}";
+            var body = $"{actorName} {actionLabel} your {settlement.Currency} {major} settlement.";
             if (!string.IsNullOrWhiteSpace(targetToken))
             {
-                var major = (settlement.AmountPaise / 100m).ToString("0.##");
-                var title = string.IsNullOrWhiteSpace(groupName)
-                    ? $"Settlement {actionLabel}"
-                    : $"Settlement {actionLabel} in {groupName}";
-                var body = $"{actorName} {actionLabel} your {settlement.Currency} {major} settlement.";
                 await _expoPush.SendToUsersAsync(
                     new[] { targetToken },
                     title,
                     body,
                     "expenses",
                     new { route = settlement.GroupId.HasValue ? $"/groups/{settlement.GroupId.Value}" : "/(tabs)/activity" });
+            }
+            if (approve)
+            {
+                await _emailDispatcher.NotifyUsersByPreferenceAsync(
+                    new[] { notifyTargetId },
+                    s => s.SomeonePaysMe,
+                    $"Split Wisely: {title}",
+                    title,
+                    body);
             }
         }
 

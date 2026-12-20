@@ -1,5 +1,6 @@
 using Asp.Versioning;
 using Finloop.Api.Authorization;
+using Finloop.Api.Services;
 using Finloop.Application.Common;
 using Finloop.Application.DTOs;
 using Finloop.Application.Interfaces;
@@ -209,9 +210,10 @@ public class GroupsController : ControllerBase
     private readonly AppDbContext _db;
     private readonly ICurrentUserService _currentUser;
     private readonly IExpoPushService _expoPush;
-    public GroupsController(AppDbContext db, ICurrentUserService currentUser, IExpoPushService expoPush)
+    private readonly IEmailNotificationDispatcher _emailDispatcher;
+    public GroupsController(AppDbContext db, ICurrentUserService currentUser, IExpoPushService expoPush, IEmailNotificationDispatcher emailDispatcher)
     {
-        _db = db; _currentUser = currentUser; _expoPush = expoPush;
+        _db = db; _currentUser = currentUser; _expoPush = expoPush; _emailDispatcher = emailDispatcher;
     }
 
     [HttpGet]
@@ -300,6 +302,11 @@ public class GroupsController : ControllerBase
         var otherMemberIds = validMemberIds.Where(mId => mId != uid).ToList();
         if (otherMemberIds.Count > 0)
         {
+            var actorName = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == uid)
+                .Select(u => u.FullName ?? u.Email ?? "Someone")
+                .FirstOrDefaultAsync() ?? "Someone";
             var tokens = await _db.Users
                 .AsNoTracking()
                 .Where(u => otherMemberIds.Contains(u.Id) && u.ExpoPushToken != null)
@@ -307,11 +314,6 @@ public class GroupsController : ControllerBase
                 .ToListAsync();
             if (tokens.Count > 0)
             {
-                var actorName = await _db.Users
-                    .AsNoTracking()
-                    .Where(u => u.Id == uid)
-                    .Select(u => u.FullName ?? u.Email ?? "Someone")
-                    .FirstOrDefaultAsync() ?? "Someone";
                 await _expoPush.SendToUsersAsync(
                     tokens,
                     $"Added to {group.Name}",
@@ -319,6 +321,12 @@ public class GroupsController : ControllerBase
                     "groups",
                     new { route = $"/groups/{group.Id}" });
             }
+            await _emailDispatcher.NotifyUsersByPreferenceAsync(
+                otherMemberIds,
+                s => s.AddedToGroup,
+                $"You were added to {group.Name}",
+                $"Added to {group.Name}",
+                $"{actorName} added you to the group \"{group.Name}\" on Split Wisely.");
         }
 
         return Ok(ApiResponse<object>.Ok(new
@@ -565,6 +573,11 @@ public class GroupsController : ControllerBase
                 var addedOtherIds = validUserIds.Where(mId => mId != uid).ToList();
                 if (addedOtherIds.Count > 0)
                 {
+                    var actorName = await _db.Users
+                        .AsNoTracking()
+                        .Where(u => u.Id == uid)
+                        .Select(u => u.FullName ?? u.Email ?? "Someone")
+                        .FirstOrDefaultAsync() ?? "Someone";
                     var tokens = await _db.Users
                         .AsNoTracking()
                         .Where(u => addedOtherIds.Contains(u.Id) && u.ExpoPushToken != null)
@@ -572,11 +585,6 @@ public class GroupsController : ControllerBase
                         .ToListAsync();
                     if (tokens.Count > 0)
                     {
-                        var actorName = await _db.Users
-                            .AsNoTracking()
-                            .Where(u => u.Id == uid)
-                            .Select(u => u.FullName ?? u.Email ?? "Someone")
-                            .FirstOrDefaultAsync() ?? "Someone";
                         await _expoPush.SendToUsersAsync(
                             tokens,
                             $"Added to {group.Name}",
@@ -584,6 +592,12 @@ public class GroupsController : ControllerBase
                             "groups",
                             new { route = $"/groups/{group.Id}" });
                     }
+                    await _emailDispatcher.NotifyUsersByPreferenceAsync(
+                        addedOtherIds,
+                        s => s.AddedToGroup,
+                        $"You were added to {group.Name}",
+                        $"Added to {group.Name}",
+                        $"{actorName} added you to the group \"{group.Name}\" on Split Wisely.");
                 }
             }
         }

@@ -164,6 +164,17 @@ public class SmtpEmailService : IEmailService
             $"<h2>Hi {safeName},</h2><p>Your Split Wisely account was just signed in from a new device:</p><ul><li><b>Device:</b> {safeDevice}</li><li><b>IP Address:</b> {safeIp}</li><li><b>Time:</b> {timeLabel}</li></ul><p>If this was you, no action is needed. If you do not recognize this sign-in, open Split Wisely &rarr; Account &rarr; Active Devices to log out other sessions and change your password immediately.</p>");
     }
 
+    public Task SendNotificationEmailAsync(string toEmail, string fullName, string subject, string headline, string bodyText)
+    {
+        var safeName = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(fullName) ? "there" : fullName);
+        var safeHeadline = WebUtility.HtmlEncode(headline);
+        var safeBody = WebUtility.HtmlEncode(bodyText).Replace("\n", "<br/>");
+        return SendHtmlAsync(
+            toEmail,
+            subject,
+            $"<div style='font-family:sans-serif;max-width:560px;margin:0 auto;padding:16px'><h2 style='color:#5B21B6;margin-bottom:8px'>{safeHeadline}</h2><p>Hi {safeName},</p><p style='line-height:1.5'>{safeBody}</p><hr style='border:none;border-top:1px solid #E5E7EB;margin:20px 0'/><p style='font-size:12px;color:#6B7280'>You can manage your email preferences anytime in Split Wisely &rarr; Account &rarr; Email Settings.</p></div>");
+    }
+
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
     private async Task SendHtmlAsync(string to, string subject, string htmlBody)

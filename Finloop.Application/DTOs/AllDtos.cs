@@ -46,7 +46,6 @@ public record InviteUserRequest(string FullName, string? Phone, string? Email);
 public record InviteUserResponse(Guid UserId, string FullName, string? Phone, string? Email, string InviteToken, string InviteUrl, bool IsRegistered);
 public record EmailSettingsDto(
     bool AddedToGroup,
-    bool AddedAsFriend,
     bool ExpenseAdded,
     bool ExpenseEditedOrDeleted,
     bool ExpenseCommented,

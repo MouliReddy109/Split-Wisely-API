@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Asp.Versioning;
 using Finloop.Api.Authorization;
+using Finloop.Api.Services;
 using Finloop.Application.Common;
 using Finloop.Application.DTOs;
 using Finloop.Application.Interfaces;
@@ -30,14 +31,15 @@ public class UsersController : ControllerBase
     private readonly IEmailService _emailService;
     private readonly IExpoPushService _expoPush;
     private readonly AppDbContext _db;
+    private readonly IEmailNotificationDispatcher _emailDispatcher;
 
     public UsersController(
         UserManager<ApplicationUser> userManager, ICurrentUserService currentUser,
         IRefreshTokenService refreshService, IOtpService otpService, IEmailService emailService,
-        IExpoPushService expoPush, AppDbContext db)
+        IExpoPushService expoPush, AppDbContext db, IEmailNotificationDispatcher emailDispatcher)
     {
         _userManager = userManager; _currentUser = currentUser; _refreshService = refreshService;
-        _otpService = otpService; _emailService = emailService; _expoPush = expoPush; _db = db;
+        _otpService = otpService; _emailService = emailService; _expoPush = expoPush; _db = db; _emailDispatcher = emailDispatcher;
     }
 
     [HttpGet("me")]
@@ -70,10 +72,9 @@ public class UsersController : ControllerBase
         var uid = _currentUser.UserId!.Value;
         var s = await _db.UserEmailSettings.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == uid);
         var dto = s == null
-            ? new EmailSettingsDto(false, true, false, false, false, true, true, true, true)
+            ? new EmailSettingsDto(false, false, false, false, true, true, true, true)
             : new EmailSettingsDto(
                 s.AddedToGroup,
-                s.AddedAsFriend,
                 s.ExpenseAdded,
                 s.ExpenseEditedOrDeleted,
                 s.ExpenseCommented,
@@ -97,7 +98,6 @@ public class UsersController : ControllerBase
         }
 
         s.AddedToGroup = req.AddedToGroup;
-        s.AddedAsFriend = req.AddedAsFriend;
         s.ExpenseAdded = req.ExpenseAdded;
         s.ExpenseEditedOrDeleted = req.ExpenseEditedOrDeleted;
         s.ExpenseCommented = req.ExpenseCommented;
@@ -369,9 +369,6 @@ public class UsersController : ControllerBase
             .Select(u => u.ExpoPushToken)
             .FirstOrDefaultAsync();
 
-        if (string.IsNullOrWhiteSpace(receiverToken))
-            return Ok(ApiResponse<object>.Ok(new { sent = false }));
-
         var actorName = await _db.Users.AsNoTracking()
             .Where(u => u.Id == uid)
             .Select(u => u.FullName ?? u.Email ?? "Someone")
@@ -389,14 +386,49 @@ public class UsersController : ControllerBase
         var major = (req.AmountPaise / 100m).ToString("0.##");
         var title = string.IsNullOrWhiteSpace(groupName) ? "Settlement recorded" : $"Settlement in {groupName}";
         var body = $"{actorName} recorded a {req.Currency} {major} settlement via {req.Method}.";
-        await _expoPush.SendToUsersAsync(
-            new[] { receiverToken },
+        if (!string.IsNullOrWhiteSpace(receiverToken))
+        {
+            await _expoPush.SendToUsersAsync(
+                new[] { receiverToken },
+                title,
+                body,
+                "expenses",
+                new { route = req.GroupId.HasValue ? $"/groups/{req.GroupId.Value}" : "/(tabs)/activity" });
+        }
+
+        await _emailDispatcher.NotifyUsersByPreferenceAsync(
+            new[] { req.TargetUserId },
+            s => s.SomeonePaysMe,
+            $"Split Wisely: {title}",
             title,
-            body,
-            "expenses",
-            new { route = req.GroupId.HasValue ? $"/groups/{req.GroupId.Value}" : "/(tabs)/activity" });
+            body);
 
         return Ok(ApiResponse<object>.Ok(new { sent = true }));
+    }
+
+    public record ProductUpdateBroadcastRequest(string Title, string Message);
+
+    [Authorize(Roles = "Admin")]
+    [HttpPost("admin/product-updates")]
+    public async Task<ActionResult<ApiResponse<object>>> SendProductUpdate([FromBody] ProductUpdateBroadcastRequest req)
+    {
+        if (string.IsNullOrWhiteSpace(req.Title) || string.IsNullOrWhiteSpace(req.Message))
+            return BadRequest(ApiResponse<object>.Fail("Title and Message are required."));
+
+        var allUserIds = await _db.Users
+            .AsNoTracking()
+            .Where(u => !u.IsDeleted && u.IsActive && u.IsRegistered && u.EmailConfirmed && u.Email != null)
+            .Select(u => u.Id)
+            .ToListAsync();
+
+        await _emailDispatcher.NotifyUsersByPreferenceAsync(
+            allUserIds,
+            s => s.MajorProductUpdates,
+            $"Split Wisely Update: {req.Title.Trim()}",
+            req.Title.Trim(),
+            req.Message.Trim());
+
+        return Ok(ApiResponse<object>.Ok(new { recipientPool = allUserIds.Count }, "Product update emails dispatched"));
     }
 
     internal static string? NormalizePhoneE164(string? raw)
