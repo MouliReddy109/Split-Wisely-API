@@ -170,9 +170,19 @@ public class ExpensesController : ControllerBase
             await NotifyGroupMembersAsync(
                 expense.GroupId,
                 uid,
-                $"New expense in group",
+                "Expense Added",
                 $"{actorName} added \"{expense.Title}\" ({expense.Currency} {major})",
-                expense.Id);
+                expense.Id,
+                isEditOrDelete: false,
+                ticket: new ExpenseTicketDetails(
+                    expense.Title,
+                    expense.Currency,
+                    expense.AmountPaise,
+                    expense.Category,
+                    expense.ExpenseDate,
+                    expense.Notes,
+                    expense.ReceiptCount,
+                    "Added"));
         }
 
         return Ok(ApiResponse<Expense>.Ok(expense, "Expense created"));
@@ -256,10 +266,19 @@ public class ExpensesController : ControllerBase
             await NotifyGroupMembersAsync(
                 expense.GroupId,
                 uid,
-                "Expense updated",
+                "Expense Updated",
                 $"\"{expense.Title}\" ({expense.Currency} {major}) was updated.",
                 expense.Id,
-                isEditOrDelete: true);
+                isEditOrDelete: true,
+                ticket: new ExpenseTicketDetails(
+                    expense.Title,
+                    expense.Currency,
+                    expense.AmountPaise,
+                    expense.Category,
+                    expense.ExpenseDate,
+                    expense.Notes,
+                    expense.ReceiptCount,
+                    "Updated"));
         }
 
         return Ok(ApiResponse<Expense>.Ok(expense, "Expense updated"));
@@ -275,6 +294,10 @@ public class ExpensesController : ControllerBase
         var deletedTitle = expense.Title;
         var deletedCurrency = expense.Currency;
         var deletedPaise = expense.AmountPaise;
+        var deletedCategory = expense.Category;
+        var deletedDate = expense.ExpenseDate;
+        var deletedNotes = expense.Notes;
+        var deletedReceiptCount = await _db.ExpenseReceipts.AsNoTracking().CountAsync(r => r.ExpenseId == expense.Id);
         _db.Expenses.Remove(expense);
         await _db.SaveChangesAsync();
 
@@ -284,15 +307,41 @@ public class ExpensesController : ControllerBase
             await NotifyGroupMembersAsync(
                 deletedGroupId,
                 uid,
-                "Expense deleted",
+                "Expense Deleted",
                 $"\"{deletedTitle}\" ({deletedCurrency} {major}) was removed.",
-                isEditOrDelete: true);
+                isEditOrDelete: true,
+                ticket: new ExpenseTicketDetails(
+                    deletedTitle,
+                    deletedCurrency,
+                    deletedPaise,
+                    deletedCategory,
+                    deletedDate,
+                    deletedNotes,
+                    deletedReceiptCount,
+                    "Deleted"));
         }
 
         return Ok(ApiResponse<object>.Ok(new { }, "Expense deleted"));
     }
 
-    private async Task NotifyGroupMembersAsync(Guid? groupId, Guid actorId, string title, string body, Guid? expenseId = null, bool isEditOrDelete = false)
+    private sealed record ExpenseTicketDetails(
+        string Title,
+        string Currency,
+        long AmountPaise,
+        string Category,
+        DateTime ExpenseDate,
+        string? Notes,
+        int ReceiptCount,
+        string ActionLabel);
+
+    private async Task NotifyGroupMembersAsync(
+        Guid? groupId,
+        Guid actorId,
+        string title,
+        string body,
+        Guid? expenseId = null,
+        bool isEditOrDelete = false,
+        ExpenseTicketDetails? ticket = null)
     {
         if (!groupId.HasValue) return;
         try
@@ -315,12 +364,44 @@ public class ExpensesController : ControllerBase
             var memberIds = members.Select(m => m.UserId).Distinct().ToList();
             if (memberIds.Count > 0)
             {
+                var groupName = await _db.Groups.AsNoTracking()
+                    .Where(g => g.Id == groupId.Value)
+                    .Select(g => g.Name)
+                    .FirstOrDefaultAsync() ?? "Shared Group";
+                var actorName = await _db.Users.AsNoTracking()
+                    .Where(u => u.Id == actorId)
+                    .Select(u => u.FullName ?? u.Email ?? "Someone")
+                    .FirstOrDefaultAsync() ?? "Someone";
+
+                var emailSubject = $"Split Wisely · {groupName}: {title}";
+                var emailHeadline = $"{title} in {groupName}";
+                var emailBody = body;
+
+                if (ticket != null)
+                {
+                    var major = (ticket.AmountPaise / 100m).ToString("0.##");
+                    var lines = new List<string>
+                    {
+                        $"Group: {groupName}",
+                        $"Status: {ticket.ActionLabel} by {actorName}",
+                        $"Expense: {ticket.Title}",
+                        $"Amount: {ticket.Currency} {major}",
+                        $"Category: {ticket.Category}",
+                        $"Date: {ticket.ExpenseDate:dd MMM yyyy}",
+                    };
+                    if (!string.IsNullOrWhiteSpace(ticket.Notes))
+                        lines.Add($"Notes: {ticket.Notes}");
+                    if (ticket.ReceiptCount > 0)
+                        lines.Add($"Receipts: {ticket.ReceiptCount} {(ticket.ReceiptCount == 1 ? "receipt" : "receipts")} attached");
+                    emailBody = string.Join("\n", lines);
+                }
+
                 await _emailDispatcher.NotifyUsersByPreferenceAsync(
                     memberIds,
                     s => isEditOrDelete ? s.ExpenseEditedOrDeleted : s.ExpenseAdded,
-                    $"Split Wisely: {title}",
-                    title,
-                    body);
+                    emailSubject,
+                    emailHeadline,
+                    emailBody);
             }
         }
         catch { }
