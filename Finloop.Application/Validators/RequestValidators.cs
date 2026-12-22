@@ -24,6 +24,7 @@ public class CreateExpenseValidator : AbstractValidator<CreateExpenseRequest>
     public CreateExpenseValidator()
     {
         RuleFor(x => x.Title).NotEmpty().MaximumLength(160);
+        RuleFor(x => x.Notes).MaximumLength(500).When(x => x.Notes != null);
         RuleFor(x => x.Category).NotEmpty().MaximumLength(60);
         RuleFor(x => x.AmountPaise).GreaterThan(0);
         RuleFor(x => x.Currency).NotEmpty().Length(3);

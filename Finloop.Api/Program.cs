@@ -191,18 +191,16 @@ if (!app.Environment.IsEnvironment("Testing"))
 app.UseForwardedHeaders(new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto });
 app.UseExceptionHandler();
 
-//if (app.Environment.IsDevelopment()) { app.UseSwagger(); app.UseSwaggerUI(); }
-//else { app.UseHsts(); app.UseHttpsRedirection(); }
-
-app.UseSwagger();
-
-app.UseSwaggerUI(options =>
+if (app.Environment.IsDevelopment())
 {
-    options.SwaggerEndpoint("/swagger/v1/swagger.json", "Finloop API V1");
-    options.RoutePrefix = "swagger";
-});
-
-if (!app.Environment.IsDevelopment())
+    app.UseSwagger();
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "Finloop API V1");
+        options.RoutePrefix = "swagger";
+    });
+}
+else
 {
     app.UseHsts();
     app.UseHttpsRedirection();
