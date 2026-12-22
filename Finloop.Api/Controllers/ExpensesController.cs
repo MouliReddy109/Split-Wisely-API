@@ -35,15 +35,37 @@ public class ExpensesController : ControllerBase
     [HttpGet]
     [HasPermission(AppPermissions.ExpensesRead)]
     public async Task<ActionResult<ApiResponse<PagedResult<Expense>>>> GetAll(
-        [FromQuery] PagedQuery query, [FromQuery] Guid? groupId, [FromQuery] int? year, [FromQuery] int? month, [FromQuery] string? category)
+        [FromQuery] PagedQuery query,
+        [FromQuery] Guid? groupId,
+        [FromQuery] int? year,
+        [FromQuery] int? month,
+        [FromQuery] string? category,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
+        [FromQuery] bool? personalOnly)
     {
         var uid = _currentUser.UserId!.Value;
         var q = _db.Expenses.Include(e => e.Splits).AsNoTracking()
             .Where(e => e.CreatedBy == uid || e.PaidByUserId == uid || e.Splits.Any(s => s.UserId == uid));
 
+        if (personalOnly == true) q = q.Where(e => e.GroupId == null && e.Splits.Count <= 1);
         if (groupId.HasValue) q = q.Where(e => e.GroupId == groupId.Value);
         if (year.HasValue) q = q.Where(e => e.ExpenseDate.Year == year.Value);
         if (month.HasValue) q = q.Where(e => e.ExpenseDate.Month == month.Value);
+        if (from.HasValue)
+        {
+            var fromUtc = from.Value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(from.Value, DateTimeKind.Utc)
+                : from.Value.ToUniversalTime();
+            q = q.Where(e => e.ExpenseDate >= fromUtc);
+        }
+        if (to.HasValue)
+        {
+            var toUtc = to.Value.Kind == DateTimeKind.Unspecified
+                ? DateTime.SpecifyKind(to.Value, DateTimeKind.Utc)
+                : to.Value.ToUniversalTime();
+            q = q.Where(e => e.ExpenseDate <= toUtc);
+        }
         if (!string.IsNullOrWhiteSpace(category)) q = q.Where(e => e.Category == category);
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
