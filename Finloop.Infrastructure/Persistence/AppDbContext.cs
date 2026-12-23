@@ -81,7 +81,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<RecurringPayment>().HasIndex(r => new { r.UserId, r.NextDueDate });
         builder.Entity<ActivityLog>().HasIndex(a => new { a.UserId, a.CreatedAt });
         builder.Entity<IdempotencyRecord>().HasIndex(i => new { i.UserId, i.IdempotencyKey }).IsUnique();
-        builder.Entity<SettlementApprovalPreference>().HasIndex(p => new { p.GroupId, p.ReceiverUserId, p.PayerUserId });
+        builder.Entity<SettlementApprovalPreference>()
+            .HasIndex(p => new { p.GroupId, p.ReceiverUserId, p.PayerUserId })
+            .IsUnique()
+            .AreNullsDistinct(false);
 
         builder.Entity<Expense>()
             .HasOne<ApplicationUser>().WithMany().HasForeignKey(e => e.PaidByUserId).OnDelete(DeleteBehavior.Restrict);

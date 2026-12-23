@@ -108,6 +108,10 @@ public class SettlementsController : ControllerBase
             if (!group.Members.Any(m => m.UserId == uid))
                 return Forbid();
 
+            if (!group.Members.Any(m => m.UserId == req.FromUserId) ||
+                !group.Members.Any(m => m.UserId == req.ToUserId))
+                return BadRequest(ApiResponse<Settlement>.Fail("Both settlement parties must be members of the group."));
+
             groupName = group.Name;
         }
 
@@ -118,6 +122,21 @@ public class SettlementsController : ControllerBase
         var currency = string.IsNullOrWhiteSpace(req.Currency)
             ? "INR"
             : req.Currency.Trim().ToUpperInvariant();
+
+        var hasDuplicatePending = await _db.Settlements
+            .AsNoTracking()
+            .AnyAsync(s =>
+                s.GroupId == req.GroupId &&
+                s.FromUserId == req.FromUserId &&
+                s.ToUserId == req.ToUserId &&
+                s.Currency == currency &&
+                s.Status == "pending");
+        if (hasDuplicatePending)
+            return Conflict(ApiResponse<Settlement>.Fail("A pending settlement for this member already exists."));
+
+        var maxAllowedPaise = await ComputeMaxSettleablePaiseAsync(req.GroupId, req.FromUserId, req.ToUserId, currency);
+        if (req.AmountPaise > maxAllowedPaise)
+            return BadRequest(ApiResponse<Settlement>.Fail("Settlement amount exceeds the outstanding balance owed."));
 
         var approverId = req.FromUserId == uid ? req.ToUserId : req.FromUserId;
         var autoApprove = false;
@@ -140,7 +159,7 @@ public class SettlementsController : ControllerBase
             AmountPaise = req.AmountPaise,
             Currency = currency,
             Method = method,
-            Status = autoApprove ? "completed" : "pending",
+            Status = autoApprove ? "approved" : "pending",
             CreatedByUserId = uid,
             ReviewedByUserId = autoApprove ? approverId : null,
             ReviewedAt = autoApprove ? DateTime.UtcNow : null,
@@ -226,13 +245,19 @@ public class SettlementsController : ControllerBase
                 body);
         }
 
-        return Ok(ApiResponse<Settlement>.Ok(settlement, autoApprove ? "Settlement completed" : "Settlement sent for approval"));
+        return Ok(ApiResponse<Settlement>.Ok(settlement, autoApprove ? "Settlement approved" : "Settlement sent for approval"));
     }
 
     [HttpGet("preferences")]
+    [HasPermission(AppPermissions.ExpensesRead)]
     public async Task<ActionResult<ApiResponse<object>>> GetPreferences([FromQuery] Guid groupId)
     {
         var uid = _currentUser.UserId!.Value;
+        var isMember = await _db.GroupMembers
+            .AsNoTracking()
+            .AnyAsync(gm => gm.GroupId == groupId && gm.UserId == uid);
+        if (!isMember) return Forbid();
+
         var rows = await _db.SettlementApprovalPreferences
             .AsNoTracking()
             .Where(p => p.GroupId == groupId && p.ReceiverUserId == uid)
@@ -251,9 +276,15 @@ public class SettlementsController : ControllerBase
     }
 
     [HttpPut("preferences")]
+    [HasPermission(AppPermissions.ExpensesWrite)]
     public async Task<ActionResult<ApiResponse<object>>> UpdatePreferences([FromBody] UpdateSettlementApprovalPreferencesRequest req)
     {
         var uid = _currentUser.UserId!.Value;
+        var isMember = await _db.GroupMembers
+            .AsNoTracking()
+            .AnyAsync(gm => gm.GroupId == req.GroupId && gm.UserId == uid);
+        if (!isMember) return Forbid();
+
         var existing = await _db.SettlementApprovalPreferences
             .Where(p => p.GroupId == req.GroupId && p.ReceiverUserId == uid)
             .ToListAsync();
@@ -314,21 +345,41 @@ public class SettlementsController : ControllerBase
     private async Task<ActionResult<ApiResponse<Settlement>>> ReviewSettlementAsync(Guid id, bool approve)
     {
         var uid = _currentUser.UserId!.Value;
-        var settlement = await _db.Settlements.FirstOrDefaultAsync(s => s.Id == id);
+        var settlement = await _db.Settlements.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id);
         if (settlement == null)
             return NotFound(ApiResponse<Settlement>.Fail("Settlement not found."));
 
+        if (settlement.GroupId.HasValue)
+        {
+            var isMember = await _db.GroupMembers
+                .AsNoTracking()
+                .AnyAsync(gm => gm.GroupId == settlement.GroupId.Value && gm.UserId == uid);
+            if (!isMember) return Forbid();
+        }
+
         var isParty = uid == settlement.FromUserId || uid == settlement.ToUserId;
-        var isCreator = settlement.CreatedByUserId != Guid.Empty && uid == settlement.CreatedByUserId;
+        var isCreator = settlement.CreatedByUserId == Guid.Empty || uid == settlement.CreatedByUserId;
         if (!isParty || isCreator)
             return BadRequest(ApiResponse<Settlement>.Fail("Only the other member can approve or reject this settlement."));
 
         if (!string.Equals(settlement.Status, "pending", StringComparison.OrdinalIgnoreCase))
-            return BadRequest(ApiResponse<Settlement>.Fail($"Settlement is already {settlement.Status}."));
+            return Conflict(ApiResponse<Settlement>.Fail($"Settlement is already {settlement.Status}."));
 
-        settlement.Status = approve ? "approved" : "rejected";
+        var newStatus = approve ? "approved" : "rejected";
+        var reviewedAt = DateTime.UtcNow;
+        var updatedRows = await _db.Settlements
+            .Where(s => s.Id == id && s.Status == "pending")
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(s => s.Status, newStatus)
+                .SetProperty(s => s.ReviewedByUserId, uid)
+                .SetProperty(s => s.ReviewedAt, reviewedAt));
+
+        if (updatedRows == 0)
+            return Conflict(ApiResponse<Settlement>.Fail("Settlement has already been reviewed."));
+
+        settlement.Status = newStatus;
         settlement.ReviewedByUserId = uid;
-        settlement.ReviewedAt = DateTime.UtcNow;
+        settlement.ReviewedAt = reviewedAt;
 
         string? groupName = null;
         if (settlement.GroupId.HasValue)
@@ -454,5 +505,83 @@ public class SettlementsController : ControllerBase
         }
 
         return Ok(ApiResponse<Settlement>.Ok(settlement, $"Settlement {actionLabel}"));
+    }
+
+    private async Task<long> ComputeMaxSettleablePaiseAsync(Guid? groupId, Guid fromUserId, Guid toUserId, string currency)
+    {
+        var expensesQuery = _db.Expenses
+            .Include(e => e.Splits)
+            .AsNoTracking()
+            .Where(e => e.Currency == currency);
+
+        expensesQuery = groupId.HasValue
+            ? expensesQuery.Where(e => e.GroupId == groupId.Value)
+            : expensesQuery.Where(e => e.PaidByUserId == fromUserId || e.PaidByUserId == toUserId);
+
+        var expenses = await expensesQuery.ToListAsync();
+
+        var settlementsQuery = _db.Settlements
+            .AsNoTracking()
+            .Where(s =>
+                s.Currency == currency &&
+                (s.Status == "approved" || s.Status == "completed"));
+
+        settlementsQuery = groupId.HasValue
+            ? settlementsQuery.Where(s => s.GroupId == groupId.Value)
+            : settlementsQuery.Where(s =>
+                (s.FromUserId == fromUserId && s.ToUserId == toUserId) ||
+                (s.FromUserId == toUserId && s.ToUserId == fromUserId));
+
+        var settlements = await settlementsQuery.ToListAsync();
+
+        long pairwiseOwed = 0;
+        var memberNet = new Dictionary<Guid, long>();
+
+        void AddNet(Guid userId, long delta)
+        {
+            memberNet[userId] = memberNet.TryGetValue(userId, out var cur) ? cur + delta : delta;
+        }
+
+        foreach (var exp in expenses)
+        {
+            if (groupId.HasValue) AddNet(exp.PaidByUserId, exp.AmountPaise);
+            foreach (var sp in exp.Splits)
+            {
+                if (groupId.HasValue) AddNet(sp.UserId, -sp.OwedPaise);
+                if (exp.PaidByUserId == toUserId && sp.UserId == fromUserId)
+                    pairwiseOwed += sp.OwedPaise;
+                else if (exp.PaidByUserId == fromUserId && sp.UserId == toUserId)
+                    pairwiseOwed -= sp.OwedPaise;
+            }
+        }
+
+        foreach (var st in settlements)
+        {
+            if (groupId.HasValue)
+            {
+                AddNet(st.FromUserId, st.AmountPaise);
+                AddNet(st.ToUserId, -st.AmountPaise);
+            }
+            if (st.FromUserId == fromUserId && st.ToUserId == toUserId)
+                pairwiseOwed -= st.AmountPaise;
+            else if (st.FromUserId == toUserId && st.ToUserId == fromUserId)
+                pairwiseOwed += st.AmountPaise;
+        }
+
+        if (!groupId.HasValue)
+            return Math.Max(0, pairwiseOwed);
+
+        var simplifyDebts = await _db.Groups
+            .AsNoTracking()
+            .Where(g => g.Id == groupId.Value)
+            .Select(g => g.SimplifyDebts)
+            .FirstOrDefaultAsync();
+
+        if (!simplifyDebts)
+            return Math.Max(0, pairwiseOwed);
+
+        var fromOwes = memberNet.TryGetValue(fromUserId, out var fn) ? Math.Max(0, -fn) : 0;
+        var toOwed = memberNet.TryGetValue(toUserId, out var tn) ? Math.Max(0, tn) : 0;
+        return Math.Max(pairwiseOwed, Math.Min(fromOwes, toOwed));
     }
 }
