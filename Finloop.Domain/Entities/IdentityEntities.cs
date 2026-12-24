@@ -15,6 +15,7 @@ public class ApplicationUser : IdentityUser<Guid>
     public DateTime? InviteTokenExpiresAt { get; set; }
     public string? ExpoPushToken { get; set; }
     public Guid? ReferredByUserId { get; set; }
+    public string? ReferralCode { get; set; }
 
     // Audit & Soft Delete
  

@@ -69,6 +69,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
                   .OnDelete(DeleteBehavior.Cascade);
         });
         builder.Entity<ApplicationUser>().HasQueryFilter(u => !u.IsDeleted);
+        builder.Entity<ApplicationUser>()
+            .HasIndex(u => u.ReferralCode)
+            .IsUnique()
+            .HasFilter("\"ReferralCode\" IS NOT NULL");
         builder.Entity<RefreshToken>().HasQueryFilter(rt => !rt.User.IsDeleted);
         builder.Entity<GroupMember>().HasQueryFilter(gm => !gm.Group.IsDeleted);
         builder.Entity<ExpenseSplit>().HasQueryFilter(es => !es.Expense.IsDeleted);

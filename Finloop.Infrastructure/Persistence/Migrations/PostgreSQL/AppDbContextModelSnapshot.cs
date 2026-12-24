@@ -187,6 +187,9 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
                     b.Property<bool>("PhoneNumberConfirmed")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("ReferralCode")
+                        .HasColumnType("text");
+
                     b.Property<Guid?>("ReferredByUserId")
                         .HasColumnType("uuid");
 
@@ -217,6 +220,10 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
                     b.HasIndex("NormalizedUserName")
                         .IsUnique()
                         .HasDatabaseName("UserNameIndex");
+
+                    b.HasIndex("ReferralCode")
+                        .IsUnique()
+                        .HasFilter("\"ReferralCode\" IS NOT NULL");
 
                     b.ToTable("Users", (string)null);
                 });

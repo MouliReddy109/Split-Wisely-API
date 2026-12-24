@@ -121,7 +121,18 @@ public class AuthController : ControllerBase
         }
 
         Guid? validReferredByUserId = null;
-        if (req.ReferredByUserId.HasValue && req.ReferredByUserId.Value != Guid.Empty)
+        if (!string.IsNullOrWhiteSpace(req.ReferralCode))
+        {
+            var normalizedCode = req.ReferralCode.Trim().ToUpperInvariant();
+            var referrerId = await _db.Users
+                .AsNoTracking()
+                .Where(u => u.ReferralCode == normalizedCode && u.IsRegistered && !u.IsDeleted)
+                .Select(u => (Guid?)u.Id)
+                .FirstOrDefaultAsync();
+            if (referrerId.HasValue && referrerId.Value != Guid.Empty)
+                validReferredByUserId = referrerId.Value;
+        }
+        else if (req.ReferredByUserId.HasValue && req.ReferredByUserId.Value != Guid.Empty)
         {
             var referrerExists = await _db.Users
                 .AsNoTracking()
@@ -412,9 +423,29 @@ public class AuthController : ControllerBase
 
     private async Task<UserProfileDto> BuildUserProfileAsync(ApplicationUser user)
     {
+        if (string.IsNullOrWhiteSpace(user.ReferralCode) && user.IsRegistered)
+        {
+            user.ReferralCode = await GenerateUniqueReferralCodeAsync(user.FullName);
+            await _userManager.UpdateAsync(user);
+        }
         var roles = await _userManager.GetRolesAsync(user);
         var perms = await _db.RolePermissions.Where(rp => roles.Contains(rp.Role.Name!)).Select(rp => rp.Permission.Code).Distinct().ToListAsync();
         return user.ToUserProfile(roles, perms);
+    }
+
+    private async Task<string> GenerateUniqueReferralCodeAsync(string? fullName)
+    {
+        var prefix = new string((fullName ?? string.Empty).Where(char.IsLetter).Take(5).ToArray()).ToUpperInvariant();
+        if (prefix.Length < 2) prefix = "USER";
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            var suffix = new string(Enumerable.Range(0, 3).Select(_ => chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(chars.Length)]).ToArray());
+            var candidate = $"{prefix}{suffix}";
+            if (!await _db.Users.AsNoTracking().AnyAsync(u => u.ReferralCode == candidate))
+                return candidate;
+        }
+        return $"{prefix}{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}";
     }
 
     private async Task LogAttemptAsync(string email, Guid? userId, bool succeeded, string? reason)

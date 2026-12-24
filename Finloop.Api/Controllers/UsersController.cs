@@ -453,6 +453,24 @@ public class UsersController : ControllerBase
     }
     private async Task<UserProfileDto> MapProfileAsync(ApplicationUser user)
     {
+        if (string.IsNullOrWhiteSpace(user.ReferralCode) && user.IsRegistered)
+        {
+            var prefix = new string((user.FullName ?? string.Empty).Where(char.IsLetter).Take(5).ToArray()).ToUpperInvariant();
+            if (prefix.Length < 2) prefix = "USER";
+            const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+            for (var attempt = 0; attempt < 10; attempt++)
+            {
+                var suffix = new string(Enumerable.Range(0, 3).Select(_ => chars[System.Security.Cryptography.RandomNumberGenerator.GetInt32(chars.Length)]).ToArray());
+                var candidate = $"{prefix}{suffix}";
+                if (!await _db.Users.AsNoTracking().AnyAsync(u => u.ReferralCode == candidate))
+                {
+                    user.ReferralCode = candidate;
+                    break;
+                }
+            }
+            user.ReferralCode ??= $"{prefix}{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}";
+            await _userManager.UpdateAsync(user);
+        }
         var roles = await _userManager.GetRolesAsync(user);
         var perms = await _db.RolePermissions.Where(rp => roles.Contains(rp.Role.Name!)).Select(rp => rp.Permission.Code).Distinct().ToListAsync();
         return user.ToUserProfile(roles, perms);

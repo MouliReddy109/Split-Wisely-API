@@ -1,6 +1,6 @@
 namespace Finloop.Application.DTOs;
 
-public record RegisterRequest(string FullName, string Email, string Password, string DefaultCurrency = "INR", string? Phone = null, string? InviteToken = null, Guid? ReferredByUserId = null);
+public record RegisterRequest(string FullName, string Email, string Password, string DefaultCurrency = "INR", string? Phone = null, string? InviteToken = null, Guid? ReferredByUserId = null, string? ReferralCode = null);
 public record LoginRequest(string Email, string Password, string? DeviceInfo = null);
 public record RefreshTokenRequest(string RefreshToken, string? DeviceInfo = null);
 public record LogoutRequest(string RefreshToken);
@@ -12,7 +12,7 @@ public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public record VerifyOtpRequest(string Email, string Purpose, string Code);
 
 public record AuthTokensDto(string AccessToken, DateTime AccessTokenExpiresAt, string RefreshToken, DateTime RefreshTokenExpiresAt, UserProfileDto User);
-public record UserProfileDto(Guid Id, string FullName, string Email, bool EmailConfirmed, string DefaultCurrency, string? AvatarUrl, bool IsActive, IList<string> Roles, IList<string> Permissions, DateTime CreatedAt, string? PhoneNumber = null);
+public record UserProfileDto(Guid Id, string FullName, string Email, bool EmailConfirmed, string DefaultCurrency, string? AvatarUrl, bool IsActive, IList<string> Roles, IList<string> Permissions, DateTime CreatedAt, string? PhoneNumber = null, string? ReferralCode = null);
 public record UpdateProfileRequest(string FullName, string DefaultCurrency, string? AvatarUrl, string? PhoneNumber = null);
 public record RequestEmailChangeDto(string NewEmail, string CurrentPassword);
 public record ConfirmEmailChangeDto(string Code);

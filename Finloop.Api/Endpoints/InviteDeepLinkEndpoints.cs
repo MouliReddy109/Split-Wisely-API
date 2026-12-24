@@ -265,6 +265,7 @@ public static class InviteDeepLinkEndpoints
       const params = new URLSearchParams(window.location.search);
       const tokenVal = document.getElementById("inviteToken").value.trim() || params.get("invite") || params.get("token") || null;
       const refVal = params.get("ref") ? params.get("ref").trim() : null;
+      const isGuidRef = refVal && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(refVal);
       const gId = document.getElementById("inviteGroupId").value.trim();
 
       try {
@@ -281,7 +282,8 @@ public static class InviteDeepLinkEndpoints
             password: document.getElementById("password").value,
             defaultCurrency: "INR",
             inviteToken: tokenVal,
-            referredByUserId: refVal
+            referredByUserId: isGuidRef ? refVal : null,
+            referralCode: refVal && !isGuidRef ? refVal : null
           })
         });
         const data = await res.json();
