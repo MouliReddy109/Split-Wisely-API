@@ -201,7 +201,7 @@ public class AuthController : ControllerBase
 
     [HttpPost("login")]
     [EnableRateLimiting("auth-strict")]
-    public async Task<ActionResult<ApiResponse<AuthTokensDto>>> Login(LoginRequest req)
+    public async Task<ActionResult<ApiResponse<object>>> Login(LoginRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
         var user = await _userManager.FindByEmailAsync(email);
@@ -230,8 +230,54 @@ public class AuthController : ControllerBase
             throw new UnauthorizedAppException("Invalid email or password.");
         }
 
+        if (user.MustChangePassword)
+        {
+            await LogAttemptAsync(email, user.Id, true, "Password change required on first login");
+            return Ok(ApiResponse<object>.Ok(
+                new { requiresPasswordChange = true, email = user.Email },
+                "Please set a new password to complete your first sign-in."));
+        }
+
         await LogAttemptAsync(email, user.Id, true, null);
-        return Ok(ApiResponse<AuthTokensDto>.Ok(await BuildAuthResponseAsync(user, req.DeviceInfo ?? _currentUser.UserAgent), "Login successful"));
+        return Ok(ApiResponse<object>.Ok(await BuildAuthResponseAsync(user, req.DeviceInfo ?? _currentUser.UserAgent), "Login successful"));
+    }
+
+    public record CompleteFirstLoginRequest(string Email, string CurrentPassword, string NewPassword, string? DeviceInfo = null);
+
+    [HttpPost("complete-first-login")]
+    [EnableRateLimiting("auth-strict")]
+    public async Task<ActionResult<ApiResponse<AuthTokensDto>>> CompleteFirstLogin(CompleteFirstLoginRequest req)
+    {
+        var email = (req.Email ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(req.CurrentPassword) || string.IsNullOrWhiteSpace(req.NewPassword))
+            throw new BusinessRuleException("Email, temporary password, and new password are required.");
+        if (req.CurrentPassword == req.NewPassword)
+            throw new BusinessRuleException("Your new password must be different from the temporary password.");
+
+        var user = await _userManager.FindByEmailAsync(email);
+        if (user == null || !user.IsActive || user.IsDeleted || !user.IsRegistered)
+            throw new UnauthorizedAppException("Invalid email or password.");
+
+        var check = await _signInManager.CheckPasswordSignInAsync(user, req.CurrentPassword, lockoutOnFailure: true);
+        if (check.IsLockedOut)
+            throw new BusinessRuleException("Account temporarily locked due to multiple failed login attempts.", "ACCOUNT_LOCKED");
+        if (!check.Succeeded)
+            throw new UnauthorizedAppException("Invalid temporary password.");
+
+        var changeRes = await _userManager.ChangePasswordAsync(user, req.CurrentPassword, req.NewPassword);
+        if (!changeRes.Succeeded)
+        {
+            var err = string.Join(" ", changeRes.Errors.Select(e => e.Description));
+            throw new BusinessRuleException(string.IsNullOrWhiteSpace(err) ? "Could not update password." : err);
+        }
+
+        user.MustChangePassword = false;
+        await _userManager.UpdateAsync(user);
+        await LogAttemptAsync(email, user.Id, true, "Completed first-login password change");
+
+        return Ok(ApiResponse<AuthTokensDto>.Ok(
+            await BuildAuthResponseAsync(user, req.DeviceInfo ?? _currentUser.UserAgent),
+            "Password updated. Welcome!"));
     }
 
     [HttpPost("refresh")]

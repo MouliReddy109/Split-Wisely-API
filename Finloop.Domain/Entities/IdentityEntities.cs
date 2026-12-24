@@ -9,6 +9,7 @@ public class ApplicationUser : IdentityUser<Guid>
     public string DefaultCurrency { get; set; } = "INR";
     public string? AvatarUrl { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool MustChangePassword { get; set; } = false;
     public int TokenVersion { get; set; } = 1;
     public bool IsRegistered { get; set; } = true;
     public string? InviteToken { get; set; }

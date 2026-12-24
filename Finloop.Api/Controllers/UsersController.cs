@@ -429,7 +429,7 @@ public class UsersController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { recipientPool = allUserIds.Count }, "Product update emails dispatched"));
     }
 
-    public record CreateAdminRequest(string Email, string FullName, string Password);
+    public record CreateAdminRequest(string Email, string FullName);
     public record UpdateAdminRequest(string FullName, bool IsActive, string? NewPassword = null);
     public record BroadcastNotificationRequest(
         string Title,
@@ -484,13 +484,12 @@ public class UsersController : ControllerBase
             return BadRequest(ApiResponse<object>.Fail("Email is required."));
         if (string.IsNullOrWhiteSpace(fullName))
             return BadRequest(ApiResponse<object>.Fail("Full name is required."));
-        if (string.IsNullOrWhiteSpace(req.Password))
-            return BadRequest(ApiResponse<object>.Fail("Password is required."));
 
         var existing = await _userManager.FindByEmailAsync(email);
         if (existing != null)
             return Conflict(ApiResponse<object>.Fail("An account with this email already exists."));
 
+        var tempPassword = GenerateTemporaryPassword();
         var user = new ApplicationUser
         {
             UserName = email,
@@ -499,8 +498,9 @@ public class UsersController : ControllerBase
             EmailConfirmed = true,
             IsActive = true,
             IsRegistered = true,
+            MustChangePassword = true,
         };
-        var createRes = await _userManager.CreateAsync(user, req.Password);
+        var createRes = await _userManager.CreateAsync(user, tempPassword);
         if (!createRes.Succeeded)
         {
             var err = string.Join(" ", createRes.Errors.Select(e => e.Description));
@@ -510,10 +510,52 @@ public class UsersController : ControllerBase
         await _userManager.AddToRoleAsync(user, "User");
         await _userManager.AddToRoleAsync(user, "Admin");
 
+        var emailSent = false;
+        try
+        {
+            await _emailService.SendNotificationEmailAsync(
+                user.Email!,
+                user.FullName,
+                "Split Wisely: Your Admin Account Credentials",
+                "Welcome to Split Wisely Admin",
+                $"Your administrator account has been created.\n\nTemporary Password: {tempPassword}\n\nPlease sign in at the Admin Portal using this temporary password. You will be asked to set a new password before accessing the dashboard.");
+            emailSent = true;
+        }
+        catch
+        {
+            // Account is created even if SMTP delivery fails
+        }
+
         var roles = await _userManager.GetRolesAsync(user);
         return Ok(ApiResponse<object>.Ok(
-            new { id = user.Id, fullName = user.FullName, email = user.Email, roles, isActive = user.IsActive },
-            $"Admin account created for {user.Email}."));
+            new { id = user.Id, fullName = user.FullName, email = user.Email, roles, isActive = user.IsActive, emailSent },
+            emailSent
+                ? $"Admin created and temporary password emailed to {user.Email}."
+                : $"Admin created for {user.Email}, but email delivery failed."));
+    }
+
+    private static string GenerateTemporaryPassword()
+    {
+        const string upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const string lower = "abcdefghijkmnopqrstuvwxyz";
+        const string digits = "23456789";
+        const string special = "@#$!%*?";
+        const string all = upper + lower + digits + special;
+
+        var chars = new char[12];
+        chars[0] = upper[RandomNumberGenerator.GetInt32(upper.Length)];
+        chars[1] = lower[RandomNumberGenerator.GetInt32(lower.Length)];
+        chars[2] = digits[RandomNumberGenerator.GetInt32(digits.Length)];
+        chars[3] = special[RandomNumberGenerator.GetInt32(special.Length)];
+        for (var i = 4; i < chars.Length; i++)
+            chars[i] = all[RandomNumberGenerator.GetInt32(all.Length)];
+
+        for (var i = chars.Length - 1; i > 0; i--)
+        {
+            var j = RandomNumberGenerator.GetInt32(i + 1);
+            (chars[i], chars[j]) = (chars[j], chars[i]);
+        }
+        return new string(chars);
     }
 
     [Authorize(Roles = "SuperAdmin")]
