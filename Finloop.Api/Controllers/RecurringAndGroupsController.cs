@@ -709,9 +709,8 @@ public class GroupsController : ControllerBase
         if (!group.Members.Any(m => m.UserId == uid)) return Forbid();
 
         var hasActiveExpenses = await _db.Expenses.AnyAsync(e => e.GroupId == id && !e.IsDeleted);
-        var hasActiveSettlements = await _db.Settlements.AnyAsync(s => s.GroupId == id && !s.IsDeleted);
-        if (hasActiveExpenses || hasActiveSettlements)
-            return BadRequest(ApiResponse<object>.Fail("Cannot delete a group with active expenses or settlements."));
+        if (hasActiveExpenses)
+            return BadRequest(ApiResponse<object>.Fail("Cannot delete a group with active expenses."));
 
         group.IsDeleted = true;
         group.DeletedAt = DateTime.UtcNow;
