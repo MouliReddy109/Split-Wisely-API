@@ -88,6 +88,45 @@ public class RecurringController : ControllerBase
         return Ok(ApiResponse<RecurringPayment>.Ok(item, "Recurring bill/EMI updated"));
     }
 
+    [HttpPost("{id:guid}/share-link")]
+    [HasPermission(AppPermissions.GroupsManage)]
+    public async Task<IActionResult> GetOrCreateShareLink(Guid id)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var group = await _db.Groups.Include(g => g.Members).FirstOrDefaultAsync(g => g.Id == id && !g.IsDeleted);
+        if (group == null) return NotFound(ApiResponse<object>.Fail("Group not found."));
+        if (!group.Members.Any(m => m.UserId == uid)) return Forbid();
+
+        if (string.IsNullOrWhiteSpace(group.ShareToken))
+        {
+            var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(12);
+            group.ShareToken = Convert.ToBase64String(bytes)
+                .Replace("+", "-")
+                .Replace("/", "_")
+                .TrimEnd('=');
+            await _db.SaveChangesAsync();
+        }
+
+        var baseUrl = $"{Request.Scheme}://{Request.Host}";
+        var guestViewUrl = $"{baseUrl}/g/{group.ShareToken}";
+        var joinUrl = $"{baseUrl}/join?groupId={group.Id}";
+        return Ok(ApiResponse<object>.Ok(new { group.ShareToken, guestViewUrl, joinUrl }));
+    }
+
+    [HttpDelete("{id:guid}/share-link")]
+    [HasPermission(AppPermissions.GroupsManage)]
+    public async Task<IActionResult> RevokeShareLink(Guid id)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var group = await _db.Groups.Include(g => g.Members).FirstOrDefaultAsync(g => g.Id == id && !g.IsDeleted);
+        if (group == null) return NotFound(ApiResponse<object>.Fail("Group not found."));
+        if (!group.Members.Any(m => m.UserId == uid)) return Forbid();
+
+        group.ShareToken = null;
+        await _db.SaveChangesAsync();
+        return Ok(ApiResponse<object>.Ok(new { revoked = true }, "Guest view link disabled"));
+    }
+
     [HttpDelete("{id:guid}")]
     [HasPermission(AppPermissions.RecurringManage)]
     public async Task<IActionResult> Delete(Guid id)
@@ -619,6 +658,45 @@ public class GroupsController : ControllerBase
         }
 
         return Ok(ApiResponse<object>.Ok(new { group.Id, group.Name, MemberCount = group.Members.Count }, "Joined group"));
+    }
+
+    [HttpPost("{id:guid}/share-link")]
+    [HasPermission(AppPermissions.GroupsManage)]
+    public async Task<IActionResult> GetOrCreateShareLink(Guid id)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var group = await _db.Groups.Include(g => g.Members).FirstOrDefaultAsync(g => g.Id == id && !g.IsDeleted);
+        if (group == null) return NotFound(ApiResponse<object>.Fail("Group not found."));
+        if (!group.Members.Any(m => m.UserId == uid)) return Forbid();
+
+        if (string.IsNullOrWhiteSpace(group.ShareToken))
+        {
+            var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(12);
+            group.ShareToken = Convert.ToBase64String(bytes)
+                .Replace("+", "-")
+                .Replace("/", "_")
+                .TrimEnd('=');
+            await _db.SaveChangesAsync();
+        }
+
+        var baseUrl = $"{Request.Scheme}://{Request.Host}";
+        var guestViewUrl = $"{baseUrl}/g/{group.ShareToken}";
+        var joinUrl = $"{baseUrl}/join?groupId={group.Id}";
+        return Ok(ApiResponse<object>.Ok(new { group.ShareToken, guestViewUrl, joinUrl }));
+    }
+
+    [HttpDelete("{id:guid}/share-link")]
+    [HasPermission(AppPermissions.GroupsManage)]
+    public async Task<IActionResult> RevokeShareLink(Guid id)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var group = await _db.Groups.Include(g => g.Members).FirstOrDefaultAsync(g => g.Id == id && !g.IsDeleted);
+        if (group == null) return NotFound(ApiResponse<object>.Fail("Group not found."));
+        if (!group.Members.Any(m => m.UserId == uid)) return Forbid();
+
+        group.ShareToken = null;
+        await _db.SaveChangesAsync();
+        return Ok(ApiResponse<object>.Ok(new { revoked = true }, "Guest view link disabled"));
     }
 
     [HttpDelete("{id:guid}")]

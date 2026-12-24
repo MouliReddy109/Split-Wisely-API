@@ -383,6 +383,9 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
                     b.Property<DateTime?>("SettleUpDate")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("ShareToken")
+                        .HasColumnType("text");
+
                     b.Property<bool>("SimplifyDebts")
                         .HasColumnType("boolean");
 
@@ -400,6 +403,10 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
                         .HasColumnType("text");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ShareToken")
+                        .IsUnique()
+                        .HasFilter("\"ShareToken\" IS NOT NULL");
 
                     b.ToTable("Groups");
                 });

@@ -10,6 +10,7 @@ public class Group : BaseAuditableEntity
     public bool SimplifyDebts { get; set; } = true;
     public bool IsLocked { get; set; } = false;
     public string? Whiteboard { get; set; }
+    public string? ShareToken { get; set; }
     public ICollection<GroupMember> Members { get; set; } = new List<GroupMember>();
     public ICollection<Expense> Expenses { get; set; } = new List<Expense>();
     public ICollection<GroupWhiteboardHistory> WhiteboardHistories { get; set; } = new List<GroupWhiteboardHistory>();

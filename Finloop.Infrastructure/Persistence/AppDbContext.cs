@@ -80,6 +80,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<RolePermission>().HasKey(rp => new { rp.RoleId, rp.PermissionId });
         builder.Entity<RefreshToken>().HasIndex(r => r.TokenHash).IsUnique();
         builder.Entity<RefreshToken>().HasIndex(r => new { r.UserId, r.FamilyId });
+        builder.Entity<Group>().HasIndex(g => g.ShareToken).IsUnique().HasFilter("\"ShareToken\" IS NOT NULL");
         builder.Entity<GroupMember>().HasKey(gm => new { gm.GroupId, gm.UserId });
         builder.Entity<Expense>().HasIndex(e => new { e.CreatedBy, e.ExpenseDate });
         builder.Entity<RecurringPayment>().HasIndex(r => new { r.UserId, r.NextDueDate });

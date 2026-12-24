@@ -495,5 +495,195 @@ public static class InviteDeepLinkEndpoints
 """;
             return Results.Content(html, "text/html");
         }).AllowAnonymous();
+
+        app.MapGet("/g/{shareToken}", async (string shareToken, HttpContext ctx, AppDbContext db) =>
+        {
+            var token = (shareToken ?? string.Empty).Trim();
+            var group = string.IsNullOrWhiteSpace(token)
+                ? null
+                : await db.Groups
+                    .Include(g => g.Members)
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(g => g.ShareToken == token && !g.IsDeleted);
+
+            if (group == null)
+            {
+                return Results.Content("""
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>Group Not Found · Split Wisely</title>
+<style>body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0f172a;color:#f8fafc;margin:0;padding:24px;display:flex;justify-content:center;align-items:center;min-height:100vh}.card{background:#1e293b;border:1px solid #334155;border-radius:18px;padding:28px;max-width:420px;width:100%;text-align:center}h1{margin:0 0 8px;font-size:20px}p{color:#94a3b8;font-size:14px;line-height:1.5}</style></head>
+<body><div class="card"><h1>Link Unavailable</h1><p>This group view link is invalid or has been disabled by a member.</p></div></body>
+</html>
+""", "text/html", statusCode: 404);
+            }
+
+            var memberIds = group.Members.Select(m => m.UserId).ToList();
+            var userNames = await db.Users
+                .AsNoTracking()
+                .Where(u => memberIds.Contains(u.Id))
+                .ToDictionaryAsync(u => u.Id, u => string.IsNullOrWhiteSpace(u.FullName) ? "Member" : u.FullName.Trim());
+
+            string NameOf(Guid uid) => userNames.TryGetValue(uid, out var n) ? n : "Member";
+
+            var expenses = await db.Expenses
+                .Include(e => e.Splits)
+                .AsNoTracking()
+                .Where(e => e.GroupId == group.Id && !e.IsDeleted)
+                .OrderByDescending(e => e.ExpenseDate)
+                .ToListAsync();
+
+            var settlements = await db.Settlements
+                .AsNoTracking()
+                .Where(s => s.GroupId == group.Id && !s.IsDeleted && (s.Status == "approved" || s.Status == "completed"))
+                .ToListAsync();
+
+            var spendByCurrency = new Dictionary<string, long>();
+            var netByCurrency = new Dictionary<string, Dictionary<Guid, long>>();
+
+            void AddNet(string curr, Guid uid, long delta)
+            {
+                if (!netByCurrency.TryGetValue(curr, out var map))
+                {
+                    map = new Dictionary<Guid, long>();
+                    netByCurrency[curr] = map;
+                }
+                map[uid] = map.TryGetValue(uid, out var cur) ? cur + delta : delta;
+            }
+
+            foreach (var exp in expenses)
+            {
+                var curr = string.IsNullOrWhiteSpace(exp.Currency) ? "INR" : exp.Currency.ToUpperInvariant();
+                spendByCurrency[curr] = spendByCurrency.TryGetValue(curr, out var tot) ? tot + exp.AmountPaise : exp.AmountPaise;
+                AddNet(curr, exp.PaidByUserId, exp.AmountPaise);
+                foreach (var sp in exp.Splits)
+                    AddNet(curr, sp.UserId, -sp.OwedPaise);
+            }
+
+            foreach (var st in settlements)
+            {
+                var curr = string.IsNullOrWhiteSpace(st.Currency) ? "INR" : st.Currency.ToUpperInvariant();
+                AddNet(curr, st.FromUserId, st.AmountPaise);
+                AddNet(curr, st.ToUserId, -st.AmountPaise);
+            }
+
+            string FormatMoney(long paise, string curr)
+            {
+                var sym = curr switch { "USD" => "$", "EUR" => "€", "GBP" => "£", "AED" => "AED ", _ => "₹" };
+                return $"{sym}{(paise / 100m):0.##}";
+            }
+
+            var totalSpendHtml = spendByCurrency.Count == 0
+                ? FormatMoney(0, "INR")
+                : string.Join(" · ", spendByCurrency.Select(kv => FormatMoney(kv.Value, kv.Key)));
+
+            var transfersSb = new System.Text.StringBuilder();
+            foreach (var (curr, map) in netByCurrency)
+            {
+                var debtors = map.Where(kv => kv.Value < 0).Select(kv => (Id: kv.Key, Amt: -kv.Value)).OrderByDescending(x => x.Amt).ToList();
+                var creditors = map.Where(kv => kv.Value > 0).Select(kv => (Id: kv.Key, Amt: kv.Value)).OrderByDescending(x => x.Amt).ToList();
+                int d = 0, c = 0;
+                while (d < debtors.Count && c < creditors.Count)
+                {
+                    var take = Math.Min(debtors[d].Amt, creditors[c].Amt);
+                    if (take > 0)
+                    {
+                        var fromName = WebUtility.HtmlEncode(NameOf(debtors[d].Id));
+                        var toName = WebUtility.HtmlEncode(NameOf(creditors[c].Id));
+                        transfersSb.Append($"""
+<div class="row"><span><strong>{fromName}</strong> owes <strong>{toName}</strong></span><span class="amt">{WebUtility.HtmlEncode(FormatMoney(take, curr))}</span></div>
+""");
+                    }
+                    debtors[d] = (debtors[d].Id, debtors[d].Amt - take);
+                    creditors[c] = (creditors[c].Id, creditors[c].Amt - take);
+                    if (debtors[d].Amt == 0) d++;
+                    if (creditors[c].Amt == 0) c++;
+                }
+            }
+
+            var transfersHtml = transfersSb.Length > 0
+                ? transfersSb.ToString()
+                : "<div class=\"muted\">All settled up! No pending balances.</div>";
+
+            var expensesSb = new System.Text.StringBuilder();
+            foreach (var exp in expenses.Take(30))
+            {
+                var curr = string.IsNullOrWhiteSpace(exp.Currency) ? "INR" : exp.Currency.ToUpperInvariant();
+                var titleEnc = WebUtility.HtmlEncode(exp.Title);
+                var payerEnc = WebUtility.HtmlEncode(NameOf(exp.PaidByUserId));
+                var dateStr = exp.ExpenseDate.ToString("dd MMM yyyy");
+                var amtStr = WebUtility.HtmlEncode(FormatMoney(exp.AmountPaise, curr));
+                expensesSb.Append($"""
+<div class="row">
+  <div>
+    <div class="exp-title">{titleEnc}</div>
+    <div class="muted">{dateStr} · Paid by {payerEnc}</div>
+  </div>
+  <div class="amt">{amtStr}</div>
+</div>
+""");
+            }
+
+            var expensesHtml = expensesSb.Length > 0
+                ? expensesSb.ToString()
+                : "<div class=\"muted\">No expenses logged yet.</div>";
+
+            var safeGroupName = WebUtility.HtmlEncode(group.Name);
+            var joinUrl = $"{ctx.Request.Scheme}://{ctx.Request.Host}/join?groupId={Uri.EscapeDataString(group.Id.ToString())}";
+            var safeJoinUrl = WebUtility.HtmlEncode(joinUrl);
+
+            var html = $$"""
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{safeGroupName}} · Split Wisely</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b1120; color: #f8fafc; margin: 0; padding: 20px; display: flex; justify-content: center; }
+    .wrap { max-width: 520px; width: 100%; display: flex; flex-direction: column; gap: 14px; padding-bottom: 32px; }
+    .card { background: #151e32; border: 1px solid #26334d; border-radius: 18px; padding: 18px; }
+    .badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase; color: #a78bfa; background: rgba(139,92,246,0.16); padding: 4px 10px; border-radius: 999px; margin-bottom: 8px; }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    .meta { color: #94a3b8; font-size: 13px; }
+    .stat-box { margin-top: 14px; padding: 12px 14px; background: #0f172a; border-radius: 12px; border: 1px solid #26334d; display: flex; justify-content: space-between; align-items: center; }
+    h2 { margin: 0 0 10px; font-size: 13px; letter-spacing: 0.7px; text-transform: uppercase; color: #94a3b8; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid #222f46; font-size: 14px; }
+    .row:first-of-type { border-top: 0; padding-top: 2px; }
+    .exp-title { font-weight: 600; color: #f1f5f9; }
+    .muted { color: #94a3b8; font-size: 12.5px; margin-top: 2px; }
+    .amt { font-weight: 700; color: #34d399; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .cta { display: block; text-align: center; padding: 13px 16px; border-radius: 12px; background: #6366f1; color: #fff; text-decoration: none; font-weight: 700; font-size: 15px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="badge">Read-Only Guest View</div>
+      <h1>{{safeGroupName}}</h1>
+      <div class="meta">{{group.Members.Count}} members · {{expenses.Count}} expenses</div>
+      <div class="stat-box">
+        <span class="meta">Total group spend</span>
+        <strong style="font-size:17px;">{{WebUtility.HtmlEncode(totalSpendHtml)}}</strong>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Balances</h2>
+      {{transfersHtml}}
+    </div>
+
+    <div class="card">
+      <h2>Recent Expenses</h2>
+      {{expensesHtml}}
+    </div>
+
+    <a class="cta" href="{{safeJoinUrl}}">Join Group &amp; Log Expenses</a>
+  </div>
+</body>
+</html>
+""";
+            return Results.Content(html, "text/html");
+        }).AllowAnonymous();
     }
 }
