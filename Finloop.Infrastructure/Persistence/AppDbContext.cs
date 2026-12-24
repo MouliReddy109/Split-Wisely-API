@@ -27,6 +27,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
     public DbSet<UserEmailSettings> UserEmailSettings => Set<UserEmailSettings>();
     public DbSet<SettlementApprovalPreference> SettlementApprovalPreferences => Set<SettlementApprovalPreference>();
+    public DbSet<AdminBroadcast> AdminBroadcasts => Set<AdminBroadcast>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {

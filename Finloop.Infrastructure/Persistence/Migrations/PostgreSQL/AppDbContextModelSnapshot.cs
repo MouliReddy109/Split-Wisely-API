@@ -69,6 +69,54 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
                     b.ToTable("ActivityLogs");
                 });
 
+            modelBuilder.Entity("Finloop.Domain.Entities.AdminBroadcast", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("EmailRecipients")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MatchedUsers")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Message")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("NotificationType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("PushRecipients")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("SendEmail")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("SendPush")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("SentByEmail")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("SentByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AdminBroadcasts");
+                });
+
             modelBuilder.Entity("Finloop.Domain.Entities.ApplicationRole", b =>
                 {
                     b.Property<Guid>("Id")

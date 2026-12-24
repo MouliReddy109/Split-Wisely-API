@@ -159,3 +159,19 @@ public class SettlementApprovalPreference
     public bool AutoApprove { get; set; } = false;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
+
+public class AdminBroadcast
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid SentByUserId { get; set; }
+    public string SentByEmail { get; set; } = string.Empty;
+    public string NotificationType { get; set; } = "system_announcement";
+    public string Title { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
+    public bool SendPush { get; set; }
+    public bool SendEmail { get; set; }
+    public int MatchedUsers { get; set; }
+    public int PushRecipients { get; set; }
+    public int EmailRecipients { get; set; }
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}

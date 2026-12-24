@@ -429,7 +429,8 @@ public class UsersController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { recipientPool = allUserIds.Count }, "Product update emails dispatched"));
     }
 
-    public record CreateAdminRequest(string Email, string? FullName, string? Password);
+    public record CreateAdminRequest(string Email, string FullName, string Password);
+    public record UpdateAdminRequest(string FullName, bool IsActive, string? NewPassword = null);
     public record BroadcastNotificationRequest(
         string Title,
         string Message,
@@ -475,75 +476,116 @@ public class UsersController : ControllerBase
 
     [Authorize(Roles = "SuperAdmin")]
     [HttpPost("admin/create-admin")]
-    public async Task<ActionResult<ApiResponse<object>>> CreateOrPromoteAdmin([FromBody] CreateAdminRequest req)
+    public async Task<ActionResult<ApiResponse<object>>> CreateAdmin([FromBody] CreateAdminRequest req)
     {
         var email = (req.Email ?? string.Empty).Trim().ToLowerInvariant();
+        var fullName = (req.FullName ?? string.Empty).Trim();
         if (string.IsNullOrWhiteSpace(email))
             return BadRequest(ApiResponse<object>.Fail("Email is required."));
+        if (string.IsNullOrWhiteSpace(fullName))
+            return BadRequest(ApiResponse<object>.Fail("Full name is required."));
+        if (string.IsNullOrWhiteSpace(req.Password))
+            return BadRequest(ApiResponse<object>.Fail("Password is required."));
 
-        var user = await _userManager.FindByEmailAsync(email);
-        if (user == null)
+        var existing = await _userManager.FindByEmailAsync(email);
+        if (existing != null)
+            return Conflict(ApiResponse<object>.Fail("An account with this email already exists."));
+
+        var user = new ApplicationUser
         {
-            if (string.IsNullOrWhiteSpace(req.Password))
-                return BadRequest(ApiResponse<object>.Fail("Password is required when creating a new admin account."));
-
-            var fullName = string.IsNullOrWhiteSpace(req.FullName)
-                ? email.Split('@')[0]
-                : req.FullName.Trim();
-
-            user = new ApplicationUser
-            {
-                UserName = email,
-                Email = email,
-                FullName = fullName,
-                EmailConfirmed = true,
-                IsActive = true,
-                IsRegistered = true,
-            };
-            var createRes = await _userManager.CreateAsync(user, req.Password);
-            if (!createRes.Succeeded)
-            {
-                var err = string.Join(" ", createRes.Errors.Select(e => e.Description));
-                return BadRequest(ApiResponse<object>.Fail(string.IsNullOrWhiteSpace(err) ? "Could not create admin." : err));
-            }
-        }
-        else if (!user.IsRegistered)
+            UserName = email,
+            Email = email,
+            FullName = fullName,
+            EmailConfirmed = true,
+            IsActive = true,
+            IsRegistered = true,
+        };
+        var createRes = await _userManager.CreateAsync(user, req.Password);
+        if (!createRes.Succeeded)
         {
-            user.IsRegistered = true;
-            user.IsActive = true;
-            await _userManager.UpdateAsync(user);
+            var err = string.Join(" ", createRes.Errors.Select(e => e.Description));
+            return BadRequest(ApiResponse<object>.Fail(string.IsNullOrWhiteSpace(err) ? "Could not create admin." : err));
         }
 
-        if (!await _userManager.IsInRoleAsync(user, "User"))
-            await _userManager.AddToRoleAsync(user, "User");
-        if (!await _userManager.IsInRoleAsync(user, "Admin"))
-            await _userManager.AddToRoleAsync(user, "Admin");
+        await _userManager.AddToRoleAsync(user, "User");
+        await _userManager.AddToRoleAsync(user, "Admin");
 
         var roles = await _userManager.GetRolesAsync(user);
         return Ok(ApiResponse<object>.Ok(
-            new { id = user.Id, fullName = user.FullName, email = user.Email, roles },
-            $"Admin access granted to {user.Email}."));
+            new { id = user.Id, fullName = user.FullName, email = user.Email, roles, isActive = user.IsActive },
+            $"Admin account created for {user.Email}."));
+    }
+
+    [Authorize(Roles = "SuperAdmin")]
+    [HttpPut("admin/admins/{userId:guid}")]
+    public async Task<ActionResult<ApiResponse<object>>> UpdateAdmin(Guid userId, [FromBody] UpdateAdminRequest req)
+    {
+        var uid = _currentUser.UserId!.Value;
+        if (userId == uid)
+            return BadRequest(ApiResponse<object>.Fail("Use Account settings to edit your own profile."));
+
+        var user = await _userManager.FindByIdAsync(userId.ToString());
+        if (user == null || user.IsDeleted)
+            return NotFound(ApiResponse<object>.Fail("Admin not found."));
+        if (await _userManager.IsInRoleAsync(user, "SuperAdmin"))
+            return BadRequest(ApiResponse<object>.Fail("Cannot modify a SuperAdmin."));
+        if (!await _userManager.IsInRoleAsync(user, "Admin"))
+            return BadRequest(ApiResponse<object>.Fail("Target user is not an Admin."));
+
+        var fullName = (req.FullName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(fullName))
+            return BadRequest(ApiResponse<object>.Fail("Full name is required."));
+
+        user.FullName = fullName;
+        user.IsActive = req.IsActive;
+        var updateRes = await _userManager.UpdateAsync(user);
+        if (!updateRes.Succeeded)
+            return BadRequest(ApiResponse<object>.Fail("Could not update admin."));
+
+        if (!string.IsNullOrWhiteSpace(req.NewPassword))
+        {
+            var token = await _userManager.GeneratePasswordResetTokenAsync(user);
+            var pwRes = await _userManager.ResetPasswordAsync(user, token, req.NewPassword);
+            if (!pwRes.Succeeded)
+            {
+                var err = string.Join(" ", pwRes.Errors.Select(e => e.Description));
+                return BadRequest(ApiResponse<object>.Fail(string.IsNullOrWhiteSpace(err) ? "Could not update password." : err));
+            }
+        }
+
+        if (!user.IsActive)
+            await _refreshService.RevokeAllForUserAsync(user.Id, "Admin deactivated");
+
+        var roles = await _userManager.GetRolesAsync(user);
+        return Ok(ApiResponse<object>.Ok(
+            new { id = user.Id, fullName = user.FullName, email = user.Email, roles, isActive = user.IsActive },
+            $"Updated admin {user.Email}."));
     }
 
     [Authorize(Roles = "SuperAdmin")]
     [HttpDelete("admin/admins/{userId:guid}")]
-    public async Task<ActionResult<ApiResponse<object>>> RevokeAdmin(Guid userId)
+    public async Task<ActionResult<ApiResponse<object>>> DeleteAdmin(Guid userId)
     {
         var uid = _currentUser.UserId!.Value;
         if (userId == uid)
-            return BadRequest(ApiResponse<object>.Fail("You cannot revoke your own admin access."));
+            return BadRequest(ApiResponse<object>.Fail("You cannot delete your own account here."));
 
         var user = await _userManager.FindByIdAsync(userId.ToString());
-        if (user == null)
-            return NotFound(ApiResponse<object>.Fail("User not found."));
-
+        if (user == null || user.IsDeleted)
+            return NotFound(ApiResponse<object>.Fail("Admin not found."));
         if (await _userManager.IsInRoleAsync(user, "SuperAdmin"))
-            return BadRequest(ApiResponse<object>.Fail("Cannot revoke a SuperAdmin."));
+            return BadRequest(ApiResponse<object>.Fail("Cannot delete a SuperAdmin."));
+        if (!await _userManager.IsInRoleAsync(user, "Admin"))
+            return BadRequest(ApiResponse<object>.Fail("Target user is not an Admin."));
 
-        if (await _userManager.IsInRoleAsync(user, "Admin"))
-            await _userManager.RemoveFromRoleAsync(user, "Admin");
+        await _userManager.RemoveFromRoleAsync(user, "Admin");
+        user.IsActive = false;
+        user.IsDeleted = true;
+        user.ExpoPushToken = null;
+        await _userManager.UpdateAsync(user);
+        await _refreshService.RevokeAllForUserAsync(user.Id, "Admin deleted");
 
-        return Ok(ApiResponse<object>.Ok(new { revoked = true }, $"Removed Admin role from {user.Email}."));
+        return Ok(ApiResponse<object>.Ok(new { deleted = true }, $"Deleted admin {user.Email}."));
     }
 
     [Authorize(Roles = "Admin,SuperAdmin")]
@@ -626,15 +668,65 @@ public class UsersController : ControllerBase
             }
         }
 
+        var senderId = _currentUser.UserId!.Value;
+        var senderEmail = await _db.Users.AsNoTracking()
+            .Where(u => u.Id == senderId)
+            .Select(u => u.Email ?? string.Empty)
+            .FirstOrDefaultAsync() ?? string.Empty;
+
+        var record = new AdminBroadcast
+        {
+            SentByUserId = senderId,
+            SentByEmail = senderEmail,
+            NotificationType = kind,
+            Title = title,
+            Message = message,
+            SendPush = req.SendPush,
+            SendEmail = req.SendEmail,
+            MatchedUsers = activeUsers.Count,
+            PushRecipients = pushCount,
+            EmailRecipients = emailCount,
+            CreatedAt = DateTime.UtcNow,
+        };
+        _db.AdminBroadcasts.Add(record);
+        await _db.SaveChangesAsync();
+
         return Ok(ApiResponse<object>.Ok(
             new
             {
+                id = record.Id,
                 notificationType = kind,
                 matchedUsers = activeUsers.Count,
                 pushRecipients = pushCount,
                 emailRecipients = emailCount,
             },
             $"Broadcast sent (Matched: {activeUsers.Count}, Push: {pushCount}, Email: {emailCount})."));
+    }
+
+    [Authorize(Roles = "Admin,SuperAdmin")]
+    [HttpGet("admin/broadcast-notifications")]
+    public async Task<ActionResult<ApiResponse<object>>> GetBroadcastNotifications()
+    {
+        var items = await _db.AdminBroadcasts.AsNoTracking()
+            .OrderByDescending(b => b.CreatedAt)
+            .Take(50)
+            .Select(b => new
+            {
+                id = b.Id,
+                sentByEmail = b.SentByEmail,
+                notificationType = b.NotificationType,
+                title = b.Title,
+                message = b.Message,
+                sendPush = b.SendPush,
+                sendEmail = b.SendEmail,
+                matchedUsers = b.MatchedUsers,
+                pushRecipients = b.PushRecipients,
+                emailRecipients = b.EmailRecipients,
+                createdAt = b.CreatedAt,
+            })
+            .ToListAsync();
+
+        return Ok(ApiResponse<object>.Ok(items));
     }
 
     internal static string? NormalizePhoneE164(string? raw)
