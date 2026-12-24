@@ -1,4 +1,4 @@
-﻿using Finloop.Domain.Constants;
+using Finloop.Domain.Constants;
 using Finloop.Domain.Entities;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -25,12 +25,21 @@ public static class DatabaseSeeder
         }
         await db.SaveChangesAsync();
 
+        if (!await roleManager.RoleExistsAsync("SuperAdmin")) await roleManager.CreateAsync(new ApplicationRole { Name = "SuperAdmin", Description = "Super Administrator" });
         if (!await roleManager.RoleExistsAsync("Admin")) await roleManager.CreateAsync(new ApplicationRole { Name = "Admin", Description = "System Administrator" });
         if (!await roleManager.RoleExistsAsync("User")) await roleManager.CreateAsync(new ApplicationRole { Name = "User", Description = "Standard App User" });
 
+        var superAdminRole = await roleManager.FindByNameAsync("SuperAdmin");
         var adminRole = await roleManager.FindByNameAsync("Admin");
         var userRole = await roleManager.FindByNameAsync("User");
         var allPermissions = await db.Permissions.ToListAsync();
+
+        if (superAdminRole != null)
+        {
+            foreach (var perm in allPermissions)
+                if (!await db.RolePermissions.AnyAsync(rp => rp.RoleId == superAdminRole.Id && rp.PermissionId == perm.Id))
+                    db.RolePermissions.Add(new RolePermission { RoleId = superAdminRole.Id, PermissionId = perm.Id });
+        }
 
         if (adminRole != null)
         {

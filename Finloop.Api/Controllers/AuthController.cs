@@ -494,6 +494,20 @@ public class AuthController : ControllerBase
         {
             await _userManager.AddToRoleAsync(user, "User");
         }
+
+        var superAdminEmail = (Environment.GetEnvironmentVariable("SUPER_ADMIN_EMAIL") ?? "mouli.ec109@gmail.com").Trim();
+        if (!string.IsNullOrWhiteSpace(superAdminEmail) &&
+            string.Equals(user.Email, superAdminEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!await _roleManager.RoleExistsAsync("SuperAdmin"))
+                await _roleManager.CreateAsync(new ApplicationRole { Name = "SuperAdmin", Description = "Super Administrator" });
+            if (!await _roleManager.RoleExistsAsync("Admin"))
+                await _roleManager.CreateAsync(new ApplicationRole { Name = "Admin", Description = "System Administrator" });
+            if (!await _userManager.IsInRoleAsync(user, "SuperAdmin"))
+                await _userManager.AddToRoleAsync(user, "SuperAdmin");
+            if (!await _userManager.IsInRoleAsync(user, "Admin"))
+                await _userManager.AddToRoleAsync(user, "Admin");
+        }
     }
 
     public record GoogleExchangeRequest(string SsoToken);

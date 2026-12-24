@@ -12,7 +12,7 @@ public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public record VerifyOtpRequest(string Email, string Purpose, string Code);
 
 public record AuthTokensDto(string AccessToken, DateTime AccessTokenExpiresAt, string RefreshToken, DateTime RefreshTokenExpiresAt, UserProfileDto User);
-public record UserProfileDto(Guid Id, string FullName, string Email, bool EmailConfirmed, string DefaultCurrency, string? AvatarUrl, bool IsActive, IList<string> Roles, IList<string> Permissions, DateTime CreatedAt, string? PhoneNumber = null, string? ReferralCode = null);
+public record UserProfileDto(Guid Id, string FullName, string Email, bool EmailConfirmed, string DefaultCurrency, string? AvatarUrl, bool IsActive, IList<string> Roles, IList<string> Permissions, DateTime CreatedAt, string? PhoneNumber = null, string? ReferralCode = null, string UserType = "User");
 public record UpdateProfileRequest(string FullName, string DefaultCurrency, string? AvatarUrl, string? PhoneNumber = null);
 public record RequestEmailChangeDto(string NewEmail, string CurrentPassword);
 public record ConfirmEmailChangeDto(string Code);

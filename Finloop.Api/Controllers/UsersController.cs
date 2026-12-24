@@ -406,7 +406,7 @@ public class UsersController : ControllerBase
 
     public record ProductUpdateBroadcastRequest(string Title, string Message);
 
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "Admin,SuperAdmin")]
     [HttpPost("admin/product-updates")]
     public async Task<ActionResult<ApiResponse<object>>> SendProductUpdate([FromBody] ProductUpdateBroadcastRequest req)
     {
@@ -427,6 +427,214 @@ public class UsersController : ControllerBase
             req.Message.Trim());
 
         return Ok(ApiResponse<object>.Ok(new { recipientPool = allUserIds.Count }, "Product update emails dispatched"));
+    }
+
+    public record CreateAdminRequest(string Email, string? FullName, string? Password);
+    public record BroadcastNotificationRequest(
+        string Title,
+        string Message,
+        string NotificationType = "system_announcement",
+        bool SendPush = true,
+        bool SendEmail = false);
+
+    [Authorize(Roles = "SuperAdmin")]
+    [HttpGet("admin/admins")]
+    public async Task<ActionResult<ApiResponse<object>>> GetAdmins()
+    {
+        var superAdmins = await _userManager.GetUsersInRoleAsync("SuperAdmin");
+        var admins = await _userManager.GetUsersInRoleAsync("Admin");
+        var map = new Dictionary<Guid, (ApplicationUser User, HashSet<string> Roles)>();
+
+        foreach (var u in superAdmins)
+        {
+            if (u.IsDeleted) continue;
+            if (!map.TryGetValue(u.Id, out var entry)) map[u.Id] = entry = (u, new HashSet<string>());
+            entry.Roles.Add("SuperAdmin");
+        }
+        foreach (var u in admins)
+        {
+            if (u.IsDeleted) continue;
+            if (!map.TryGetValue(u.Id, out var entry)) map[u.Id] = entry = (u, new HashSet<string>());
+            entry.Roles.Add("Admin");
+        }
+
+        var list = map.Values
+            .OrderByDescending(x => x.Roles.Contains("SuperAdmin"))
+            .ThenBy(x => x.User.FullName ?? x.User.Email)
+            .Select(x => new
+            {
+                id = x.User.Id,
+                fullName = x.User.FullName,
+                email = x.User.Email,
+                roles = x.Roles.ToArray(),
+                isActive = x.User.IsActive,
+            });
+
+        return Ok(ApiResponse<object>.Ok(list));
+    }
+
+    [Authorize(Roles = "SuperAdmin")]
+    [HttpPost("admin/create-admin")]
+    public async Task<ActionResult<ApiResponse<object>>> CreateOrPromoteAdmin([FromBody] CreateAdminRequest req)
+    {
+        var email = (req.Email ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(email))
+            return BadRequest(ApiResponse<object>.Fail("Email is required."));
+
+        var user = await _userManager.FindByEmailAsync(email);
+        if (user == null)
+        {
+            if (string.IsNullOrWhiteSpace(req.Password))
+                return BadRequest(ApiResponse<object>.Fail("Password is required when creating a new admin account."));
+
+            var fullName = string.IsNullOrWhiteSpace(req.FullName)
+                ? email.Split('@')[0]
+                : req.FullName.Trim();
+
+            user = new ApplicationUser
+            {
+                UserName = email,
+                Email = email,
+                FullName = fullName,
+                EmailConfirmed = true,
+                IsActive = true,
+                IsRegistered = true,
+            };
+            var createRes = await _userManager.CreateAsync(user, req.Password);
+            if (!createRes.Succeeded)
+            {
+                var err = string.Join(" ", createRes.Errors.Select(e => e.Description));
+                return BadRequest(ApiResponse<object>.Fail(string.IsNullOrWhiteSpace(err) ? "Could not create admin." : err));
+            }
+        }
+        else if (!user.IsRegistered)
+        {
+            user.IsRegistered = true;
+            user.IsActive = true;
+            await _userManager.UpdateAsync(user);
+        }
+
+        if (!await _userManager.IsInRoleAsync(user, "User"))
+            await _userManager.AddToRoleAsync(user, "User");
+        if (!await _userManager.IsInRoleAsync(user, "Admin"))
+            await _userManager.AddToRoleAsync(user, "Admin");
+
+        var roles = await _userManager.GetRolesAsync(user);
+        return Ok(ApiResponse<object>.Ok(
+            new { id = user.Id, fullName = user.FullName, email = user.Email, roles },
+            $"Admin access granted to {user.Email}."));
+    }
+
+    [Authorize(Roles = "SuperAdmin")]
+    [HttpDelete("admin/admins/{userId:guid}")]
+    public async Task<ActionResult<ApiResponse<object>>> RevokeAdmin(Guid userId)
+    {
+        var uid = _currentUser.UserId!.Value;
+        if (userId == uid)
+            return BadRequest(ApiResponse<object>.Fail("You cannot revoke your own admin access."));
+
+        var user = await _userManager.FindByIdAsync(userId.ToString());
+        if (user == null)
+            return NotFound(ApiResponse<object>.Fail("User not found."));
+
+        if (await _userManager.IsInRoleAsync(user, "SuperAdmin"))
+            return BadRequest(ApiResponse<object>.Fail("Cannot revoke a SuperAdmin."));
+
+        if (await _userManager.IsInRoleAsync(user, "Admin"))
+            await _userManager.RemoveFromRoleAsync(user, "Admin");
+
+        return Ok(ApiResponse<object>.Ok(new { revoked = true }, $"Removed Admin role from {user.Email}."));
+    }
+
+    [Authorize(Roles = "Admin,SuperAdmin")]
+    [HttpPost("admin/broadcast-notification")]
+    public async Task<ActionResult<ApiResponse<object>>> BroadcastNotification([FromBody] BroadcastNotificationRequest req)
+    {
+        if (string.IsNullOrWhiteSpace(req.Title) || string.IsNullOrWhiteSpace(req.Message))
+            return BadRequest(ApiResponse<object>.Fail("Title and Message are required."));
+        if (!req.SendPush && !req.SendEmail)
+            return BadRequest(ApiResponse<object>.Fail("Select at least one delivery channel (push or email)."));
+
+        var rawKind = (req.NotificationType ?? "system_announcement").Trim().ToLowerInvariant();
+        var kind = rawKind == "overall" ? "system_announcement" : rawKind;
+        if (kind != "system_announcement" && kind != "digest" && kind != "product_updates")
+            return BadRequest(ApiResponse<object>.Fail("Invalid notification type. Use 'system_announcement', 'digest', or 'product_updates'."));
+
+        var title = req.Title.Trim();
+        var message = req.Message.Trim();
+
+        var activeUsers = await _db.Users.AsNoTracking()
+            .Where(u => !u.IsDeleted && u.IsActive && u.IsRegistered)
+            .Select(u => new
+            {
+                u.Id,
+                u.Email,
+                Name = u.FullName ?? u.Email ?? "Member",
+                u.ExpoPushToken,
+            })
+            .ToListAsync();
+
+        if (kind != "system_announcement")
+        {
+            var settingsMap = await _db.UserEmailSettings.AsNoTracking()
+                .ToDictionaryAsync(s => s.UserId);
+
+            activeUsers = activeUsers.Where(u =>
+            {
+                if (!settingsMap.TryGetValue(u.Id, out var s)) return true; // default is ON
+                return kind == "digest" ? s.MonthlySummary : s.MajorProductUpdates;
+            }).ToList();
+        }
+
+        var pushCount = 0;
+        var emailCount = 0;
+
+        if (req.SendPush)
+        {
+            var tokens = activeUsers
+                .Where(u => !string.IsNullOrWhiteSpace(u.ExpoPushToken))
+                .Select(u => u.ExpoPushToken!)
+                .Distinct()
+                .ToList();
+
+            if (tokens.Count > 0)
+            {
+                await _expoPush.SendToUsersAsync(tokens, title, message, "miscellaneous", new { route = "/(tabs)/activity" });
+                pushCount = tokens.Count;
+            }
+        }
+
+        if (req.SendEmail)
+        {
+            var recipients = activeUsers
+                .Where(u => !string.IsNullOrWhiteSpace(u.Email))
+                .GroupBy(u => u.Email!, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .ToList();
+
+            foreach (var r in recipients)
+            {
+                try
+                {
+                    await _emailService.SendNotificationEmailAsync(r.Email!, r.Name, $"Split Wisely: {title}", title, message);
+                    emailCount++;
+                }
+                catch
+                {
+                    // Continue delivering to remaining users even if one address fails
+                }
+            }
+        }
+
+        return Ok(ApiResponse<object>.Ok(
+            new
+            {
+                notificationType = kind,
+                matchedUsers = activeUsers.Count,
+                pushRecipients = pushCount,
+                emailRecipients = emailCount,
+            },
+            $"Broadcast sent (Matched: {activeUsers.Count}, Push: {pushCount}, Email: {emailCount})."));
     }
 
     internal static string? NormalizePhoneE164(string? raw)
