@@ -153,6 +153,8 @@ public class ExpensesController : ControllerBase
         var incomingUris = (req.ReceiptUris ?? new List<string>())
             .Where(u => !string.IsNullOrWhiteSpace(u))
             .ToList();
+        if (incomingUris.Count > 5)
+            return BadRequest(ApiResponse<Expense>.Fail("You can upload up to 5 photos per expense."));
 
         var expense = new Expense
         {
@@ -275,6 +277,8 @@ public class ExpensesController : ControllerBase
         if (req.ReceiptUris != null)
         {
             activeUris = req.ReceiptUris.Where(u => !string.IsNullOrWhiteSpace(u)).ToList();
+            if (activeUris.Count > 5)
+                return BadRequest(ApiResponse<Expense>.Fail("You can upload up to 5 photos per expense."));
             await _db.ExpenseReceipts.Where(r => r.ExpenseId == expense.Id).ExecuteDeleteAsync();
             if (activeUris.Count > 0)
             {

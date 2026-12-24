@@ -708,7 +708,13 @@ public class AuthController : ControllerBase
                 user.IsRegistered = true;
                 user.InviteToken = null;
                 user.InviteTokenExpiresAt = null;
-                if (string.IsNullOrWhiteSpace(user.FullName) || user.FullName == "Member")
+                var currentName = user.FullName?.Trim() ?? string.Empty;
+                var isPlaceholderName =
+                    string.IsNullOrWhiteSpace(currentName) ||
+                    currentName == "Member" ||
+                    currentName.Contains('@') ||
+                    (!string.IsNullOrWhiteSpace(user.PhoneNumber) && currentName == user.PhoneNumber.Trim());
+                if (isPlaceholderName && !string.IsNullOrWhiteSpace(fullName))
                     user.FullName = fullName;
             }
             user.EmailConfirmed = true;
