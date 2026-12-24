@@ -134,8 +134,14 @@ public class ExpensesController : ControllerBase
         if (req.GroupId.HasValue)
         {
             var group = await _db.Groups.AsNoTracking().FirstOrDefaultAsync(g => g.Id == req.GroupId.Value && !g.IsDeleted);
-            if (group != null && group.IsLocked && group.CreatedBy != uid)
-                return StatusCode(403, ApiResponse<Expense>.Fail("This group is locked. Only the group creator can add or edit expenses."));
+            if (group != null)
+            {
+                if (group.IsLocked && group.CreatedBy != uid)
+                    return StatusCode(403, ApiResponse<Expense>.Fail("This group is locked. Only the group creator can add or edit expenses."));
+                var memberCount = await _db.GroupMembers.CountAsync(gm => gm.GroupId == req.GroupId.Value);
+                if (memberCount <= 1)
+                    return BadRequest(ApiResponse<Expense>.Fail("Add at least one other member to this group before adding an expense."));
+            }
         }
         var idemKey = Request.Headers["Idempotency-Key"].FirstOrDefault();
         if (!string.IsNullOrWhiteSpace(idemKey))
@@ -221,8 +227,14 @@ public class ExpensesController : ControllerBase
         if (req.GroupId.HasValue)
         {
             var group = await _db.Groups.AsNoTracking().FirstOrDefaultAsync(g => g.Id == req.GroupId.Value && !g.IsDeleted);
-            if (group != null && group.IsLocked && group.CreatedBy != uid)
-                return StatusCode(403, ApiResponse<Expense>.Fail("This group is locked. Only the group creator can add or edit expenses."));
+            if (group != null)
+            {
+                if (group.IsLocked && group.CreatedBy != uid)
+                    return StatusCode(403, ApiResponse<Expense>.Fail("This group is locked. Only the group creator can add or edit expenses."));
+                var memberCount = await _db.GroupMembers.CountAsync(gm => gm.GroupId == req.GroupId.Value);
+                if (memberCount <= 1)
+                    return BadRequest(ApiResponse<Expense>.Fail("Add at least one other member to this group before adding an expense."));
+            }
         }
 
         var expense = await _db.Expenses
