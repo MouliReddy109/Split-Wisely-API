@@ -66,16 +66,38 @@ public static class DatabaseSeeder
                 await userManager.AddToRoleAsync(existingUser, "User");
             }
         }
-        var superAdminEmail = (Environment.GetEnvironmentVariable("SUPER_ADMIN_EMAIL") ?? "mouli.ec109@gmail.com").Trim();
+        var superAdminEmail = (Environment.GetEnvironmentVariable("SUPER_ADMIN_EMAIL") ?? "mouli.ec109@gmail.com").Trim().ToLowerInvariant();
         if (!string.IsNullOrWhiteSpace(superAdminEmail))
         {
-            var existingSuperAdmin = await userManager.FindByEmailAsync(superAdminEmail);
-            if (existingSuperAdmin != null)
+            var superAdminUser = await userManager.FindByEmailAsync(superAdminEmail);
+            if (superAdminUser == null)
             {
-                if (!await userManager.IsInRoleAsync(existingSuperAdmin, "SuperAdmin"))
-                    await userManager.AddToRoleAsync(existingSuperAdmin, "SuperAdmin");
-                if (!await userManager.IsInRoleAsync(existingSuperAdmin, "Admin"))
-                    await userManager.AddToRoleAsync(existingSuperAdmin, "Admin");
+                superAdminUser = new ApplicationUser
+                {
+                    UserName = superAdminEmail,
+                    Email = superAdminEmail,
+                    FullName = "Mouli Reddy",
+                    EmailConfirmed = true,
+                    IsActive = true,
+                    IsRegistered = true,
+                };
+                var superAdminPassword = Environment.GetEnvironmentVariable("SUPER_ADMIN_PASSWORD");
+                var createRes = !string.IsNullOrWhiteSpace(superAdminPassword)
+                    ? await userManager.CreateAsync(superAdminUser, superAdminPassword)
+                    : await userManager.CreateAsync(superAdminUser);
+                if (!createRes.Succeeded)
+                {
+                    superAdminUser = null;
+                }
+            }
+            if (superAdminUser != null)
+            {
+                if (!await userManager.IsInRoleAsync(superAdminUser, "User"))
+                    await userManager.AddToRoleAsync(superAdminUser, "User");
+                if (!await userManager.IsInRoleAsync(superAdminUser, "SuperAdmin"))
+                    await userManager.AddToRoleAsync(superAdminUser, "SuperAdmin");
+                if (!await userManager.IsInRoleAsync(superAdminUser, "Admin"))
+                    await userManager.AddToRoleAsync(superAdminUser, "Admin");
             }
         }
     }
