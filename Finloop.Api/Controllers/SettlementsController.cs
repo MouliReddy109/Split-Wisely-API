@@ -524,7 +524,7 @@ public class SettlementsController : ControllerBase
             .AsNoTracking()
             .Where(s =>
                 s.Currency == currency &&
-                (s.Status == "approved" || s.Status == "completed"));
+                s.Status == "approved");
 
         settlementsQuery = groupId.HasValue
             ? settlementsQuery.Where(s => s.GroupId == groupId.Value)

@@ -535,7 +535,7 @@ public static class InviteDeepLinkEndpoints
 
             var settlements = await db.Settlements
                 .AsNoTracking()
-                .Where(s => s.GroupId == group.Id && !s.IsDeleted && (s.Status == "approved" || s.Status == "completed"))
+                .Where(s => s.GroupId == group.Id && !s.IsDeleted && s.Status == "approved")
                 .ToListAsync();
 
             var spendByCurrency = new Dictionary<string, long>();
