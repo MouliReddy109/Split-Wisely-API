@@ -671,6 +671,7 @@ public class UsersController : ControllerBase
         }
 
         var pushCount = 0;
+        var pushFailed = 0;
         var emailCount = 0;
 
         if (req.SendPush)
@@ -683,8 +684,24 @@ public class UsersController : ControllerBase
 
             if (tokens.Count > 0)
             {
-                await _expoPush.SendToUsersAsync(tokens, title, message, "miscellaneous", new { route = "/(tabs)/activity" });
-                pushCount = tokens.Count;
+                var pushResult = await _expoPush.SendToUsersAsync(tokens, title, message, "miscellaneous", new { route = "/(tabs)/activity" });
+                pushCount = pushResult.Accepted;
+                pushFailed = pushResult.Failed;
+
+                if (pushResult.InvalidTokens.Count > 0)
+                {
+                    var staleUsers = await _db.Users
+                        .Where(u => u.ExpoPushToken != null && pushResult.InvalidTokens.Contains(u.ExpoPushToken))
+                        .ToListAsync();
+                    foreach (var su in staleUsers)
+                    {
+                        su.ExpoPushToken = null;
+                    }
+                    if (staleUsers.Count > 0)
+                    {
+                        await _db.SaveChangesAsync();
+                    }
+                }
             }
         }
 
@@ -740,9 +757,10 @@ public class UsersController : ControllerBase
                 notificationType = kind,
                 matchedUsers = activeUsers.Count,
                 pushRecipients = pushCount,
+                pushFailed,
                 emailRecipients = emailCount,
             },
-            $"Broadcast sent (Matched: {activeUsers.Count}, Push: {pushCount}, Email: {emailCount})."));
+            $"Broadcast sent (Matched: {activeUsers.Count}, Push accepted: {pushCount}{(pushFailed > 0 ? $", Push failed: {pushFailed}" : "")}, Email: {emailCount})."));
     }
 
     [Authorize(Roles = "Admin,SuperAdmin")]

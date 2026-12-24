@@ -26,7 +26,9 @@ public interface IEmailService
     Task SendNotificationEmailAsync(string toEmail, string fullName, string subject, string headline, string bodyText);
 }
 
+public record ExpoPushResult(int Attempted, int Accepted, int Failed, IReadOnlyList<string> InvalidTokens);
+
 public interface IExpoPushService
 {
-    Task SendToUsersAsync(IEnumerable<string> expoPushTokens, string title, string body, string channelId = "expenses", object? data = null);
+    Task<ExpoPushResult> SendToUsersAsync(IEnumerable<string> expoPushTokens, string title, string body, string channelId = "expenses", object? data = null);
 }
