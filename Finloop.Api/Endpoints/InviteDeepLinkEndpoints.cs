@@ -58,6 +58,7 @@ public static class InviteDeepLinkEndpoints
                 ? ctx.Request.Query["invite"].ToString()
                 : ctx.Request.Query["token"].ToString();
             var groupId = ctx.Request.Query["groupId"].ToString().Trim();
+            var refId = ctx.Request.Query["ref"].ToString().Trim();
             var name = ctx.Request.Query["name"].ToString();
             var phone = ctx.Request.Query["phone"].ToString();
             var email = ctx.Request.Query["email"].ToString();
@@ -107,7 +108,7 @@ public static class InviteDeepLinkEndpoints
             var scheme = config["DeepLinks:AppScheme"] ?? "spliwisely";
             var packageName = config["DeepLinks:AndroidPackageName"] ?? "com.mouli.splitwisely";
 
-            var qs = $"invite={Uri.EscapeDataString(token)}&token={Uri.EscapeDataString(token)}&groupId={Uri.EscapeDataString(groupId)}&name={Uri.EscapeDataString(name)}&phone={Uri.EscapeDataString(phone)}&email={Uri.EscapeDataString(email)}";
+            var qs = $"invite={Uri.EscapeDataString(token)}&token={Uri.EscapeDataString(token)}&groupId={Uri.EscapeDataString(groupId)}&ref={Uri.EscapeDataString(refId)}&name={Uri.EscapeDataString(name)}&phone={Uri.EscapeDataString(phone)}&email={Uri.EscapeDataString(email)}";
             var customSchemeUrl = $"{scheme}://join?{qs}";
 
             var baseUrl = $"{ctx.Request.Scheme}://{ctx.Request.Host}";

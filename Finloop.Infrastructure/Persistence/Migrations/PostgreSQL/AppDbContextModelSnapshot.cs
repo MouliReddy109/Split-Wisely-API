@@ -187,6 +187,9 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
                     b.Property<bool>("PhoneNumberConfirmed")
                         .HasColumnType("boolean");
 
+                    b.Property<Guid?>("ReferredByUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<string>("SecurityStamp")
                         .HasColumnType("text");
 
@@ -859,7 +862,10 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
 
                     b.HasKey("Id");
 
-                    b.HasIndex("GroupId", "ReceiverUserId", "PayerUserId");
+                    b.HasIndex("GroupId", "ReceiverUserId", "PayerUserId")
+                        .IsUnique();
+
+                    NpgsqlIndexBuilderExtensions.AreNullsDistinct(b.HasIndex("GroupId", "ReceiverUserId", "PayerUserId"), false);
 
                     b.ToTable("SettlementApprovalPreferences");
                 });

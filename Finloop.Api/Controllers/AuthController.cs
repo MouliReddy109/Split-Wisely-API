@@ -120,6 +120,16 @@ public class AuthController : ControllerBase
                 !u.IsRegistered && u.PhoneNumber != null && u.PhoneNumber.EndsWith(last10));
         }
 
+        Guid? validReferredByUserId = null;
+        if (req.ReferredByUserId.HasValue && req.ReferredByUserId.Value != Guid.Empty)
+        {
+            var referrerExists = await _db.Users
+                .AsNoTracking()
+                .AnyAsync(u => u.Id == req.ReferredByUserId.Value && u.IsRegistered && !u.IsDeleted);
+            if (referrerExists)
+                validReferredByUserId = req.ReferredByUserId.Value;
+        }
+
         ApplicationUser user;
         if (placeholder != null)
         {
@@ -141,6 +151,9 @@ public class AuthController : ControllerBase
             if (!passResult.Succeeded)
                 return BadRequest(ApiResponse<AuthTokensDto>.Fail(string.Join("; ", passResult.Errors.Select(e => e.Description))));
 
+            if (validReferredByUserId.HasValue && validReferredByUserId.Value != user.Id && !user.ReferredByUserId.HasValue)
+                user.ReferredByUserId = validReferredByUserId.Value;
+
             await _userManager.UpdateAsync(user);
             await EnsureUserRoleAssignedAsync(user);
         }
@@ -150,7 +163,8 @@ public class AuthController : ControllerBase
             {
                 UserName = email, Email = email, PhoneNumber = normalizedPhone,
                 FullName = req.FullName.Trim(), DefaultCurrency = req.DefaultCurrency.ToUpperInvariant(),
-                IsActive = true, IsRegistered = true
+                IsActive = true, IsRegistered = true,
+                ReferredByUserId = validReferredByUserId
             };
 
             var result = await _userManager.CreateAsync(user, req.Password);

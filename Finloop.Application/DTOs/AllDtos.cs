@@ -1,6 +1,6 @@
 namespace Finloop.Application.DTOs;
 
-public record RegisterRequest(string FullName, string Email, string Password, string DefaultCurrency = "INR", string? Phone = null, string? InviteToken = null);
+public record RegisterRequest(string FullName, string Email, string Password, string DefaultCurrency = "INR", string? Phone = null, string? InviteToken = null, Guid? ReferredByUserId = null);
 public record LoginRequest(string Email, string Password, string? DeviceInfo = null);
 public record RefreshTokenRequest(string RefreshToken, string? DeviceInfo = null);
 public record LogoutRequest(string RefreshToken);
