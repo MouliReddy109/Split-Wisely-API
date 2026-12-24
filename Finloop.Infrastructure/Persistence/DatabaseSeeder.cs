@@ -66,12 +66,17 @@ public static class DatabaseSeeder
                 await userManager.AddToRoleAsync(existingUser, "User");
             }
         }
-        const string adminEmail = "admin@finloop.app";
-        if (await userManager.FindByEmailAsync(adminEmail) == null)
+        var superAdminEmail = (Environment.GetEnvironmentVariable("SUPER_ADMIN_EMAIL") ?? "mouli.ec109@gmail.com").Trim();
+        if (!string.IsNullOrWhiteSpace(superAdminEmail))
         {
-            var admin = new ApplicationUser { UserName = adminEmail, Email = adminEmail, FullName = "Finloop Admin", EmailConfirmed = true, IsActive = true };
-            var res = await userManager.CreateAsync(admin, "Admin@123456!");
-            if (res.Succeeded) await userManager.AddToRoleAsync(admin, "Admin");
+            var existingSuperAdmin = await userManager.FindByEmailAsync(superAdminEmail);
+            if (existingSuperAdmin != null)
+            {
+                if (!await userManager.IsInRoleAsync(existingSuperAdmin, "SuperAdmin"))
+                    await userManager.AddToRoleAsync(existingSuperAdmin, "SuperAdmin");
+                if (!await userManager.IsInRoleAsync(existingSuperAdmin, "Admin"))
+                    await userManager.AddToRoleAsync(existingSuperAdmin, "Admin");
+            }
         }
     }
 }
