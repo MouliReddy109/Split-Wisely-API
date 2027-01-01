@@ -570,7 +570,12 @@ public static class InviteDeepLinkEndpoints
             string FormatMoney(long paise, string curr)
             {
                 var sym = curr switch { "USD" => "$", "EUR" => "€", "GBP" => "£", "AED" => "AED ", _ => "₹" };
-                return $"{sym}{(paise / 100m):0.##}";
+                var culture = curr == "INR"
+                    ? System.Globalization.CultureInfo.GetCultureInfo("en-IN")
+                    : System.Globalization.CultureInfo.GetCultureInfo("en-US");
+                var absMajor = Math.Abs(paise) / 100m;
+                var formatted = absMajor.ToString(absMajor % 1m == 0 ? "#,##0" : "#,##0.00", culture);
+                return paise < 0 ? $"-{sym}{formatted}" : $"{sym}{formatted}";
             }
 
             var totalSpendHtml = spendByCurrency.Count == 0
