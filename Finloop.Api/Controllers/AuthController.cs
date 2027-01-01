@@ -312,6 +312,7 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("verify-email")]
+    [EnableRateLimiting("otp-strict")]
     public async Task<ActionResult<ApiResponse<object>>> VerifyEmail(VerifyEmailRequest req)
     {
         var user = await _userManager.FindByEmailAsync(req.Email.Trim().ToLowerInvariant()) ?? throw new BusinessRuleException("Invalid verification request.");
@@ -323,7 +324,7 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("resend-verification")]
-    [EnableRateLimiting("auth-strict")]
+    [EnableRateLimiting("otp-strict")]
     public async Task<ActionResult<ApiResponse<object>>> ResendVerification(ResendVerificationRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
@@ -345,7 +346,7 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("forgot-password")]
-    [EnableRateLimiting("auth-strict")]
+    [EnableRateLimiting("otp-strict")]
     public async Task<ActionResult<ApiResponse<object>>> ForgotPassword(ForgotPasswordRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
@@ -369,7 +370,7 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("reset-password")]
-    [EnableRateLimiting("auth-strict")]
+    [EnableRateLimiting("otp-strict")]
     public async Task<ActionResult<ApiResponse<object>>> ResetPassword(ResetPasswordRequest req)
     {
         var email = req.Email.Trim().ToLowerInvariant();
@@ -391,6 +392,7 @@ public class AuthController : ControllerBase
 
     [Authorize]
     [HttpPost("change-password")]
+    [EnableRateLimiting("auth-strict")]
     public async Task<ActionResult<ApiResponse<object>>> ChangePassword(ChangePasswordRequest req)
     {
         var user = await _userManager.FindByIdAsync(_currentUser.UserId!.Value.ToString()) ?? throw new NotFoundException("User not found.");
@@ -406,7 +408,7 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("otp/verify")]
-    [EnableRateLimiting("auth-strict")]
+    [EnableRateLimiting("otp-strict")]
     public async Task<ActionResult<ApiResponse<object>>> VerifyOtp(VerifyOtpRequest req)
     {
         var user = await _userManager.FindByEmailAsync(req.Email.Trim().ToLowerInvariant()) ?? throw new BusinessRuleException("Invalid OTP request.");
@@ -709,6 +711,7 @@ public class AuthController : ControllerBase
     }
 
     [HttpPost("google/id-token")]
+    [EnableRateLimiting("auth-strict")]
     [AllowAnonymous]
     public async Task<ActionResult<ApiResponse<AuthTokensDto>>> GoogleIdToken(GoogleIdTokenRequest req)
     {
@@ -811,6 +814,7 @@ public class AuthController : ControllerBase
         Redirect(finalUrl);
 
     [HttpPost("google/exchange")]
+    [EnableRateLimiting("auth-strict")]
     [AllowAnonymous]
     public IActionResult GoogleExchange(GoogleExchangeRequest req)
     {
