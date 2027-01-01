@@ -92,8 +92,14 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int>("PushFailed")
+                        .HasColumnType("integer");
+
                     b.Property<int>("PushRecipients")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("ScheduledForUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<bool>("SendEmail")
                         .HasColumnType("boolean");
@@ -101,12 +107,19 @@ namespace Finloop.Infrastructure.Persistence.Migrations.PostgreSQL
                     b.Property<bool>("SendPush")
                         .HasColumnType("boolean");
 
+                    b.Property<DateTime?>("SentAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("SentByEmail")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<Guid>("SentByUserId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<string>("Title")
                         .IsRequired()

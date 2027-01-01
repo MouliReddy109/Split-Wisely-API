@@ -172,6 +172,10 @@ public class AdminBroadcast
     public bool SendEmail { get; set; }
     public int MatchedUsers { get; set; }
     public int PushRecipients { get; set; }
+    public int PushFailed { get; set; }
     public int EmailRecipients { get; set; }
+    public string Status { get; set; } = "sent";
+    public DateTime? ScheduledForUtc { get; set; }
+    public DateTime? SentAtUtc { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

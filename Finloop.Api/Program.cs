@@ -106,7 +106,9 @@ builder.Services.AddScoped<IRefreshTokenService, RefreshTokenService>();
 builder.Services.AddScoped<IOtpService, OtpService>();
 builder.Services.AddScoped<IEmailService, SmtpEmailService>();
 builder.Services.AddScoped<Finloop.Api.Services.IEmailNotificationDispatcher, Finloop.Api.Services.EmailNotificationDispatcher>();
+builder.Services.AddScoped<Finloop.Api.Services.AdminBroadcastDispatcher>();
 builder.Services.AddHostedService<Finloop.Api.Services.DigestAndReminderBackgroundService>();
+builder.Services.AddHostedService<Finloop.Api.Services.AdminBroadcastBackgroundService>();
 builder.Services.AddHttpClient<IExpoPushService, ExpoPushService>();
 builder.Services.AddValidatorsFromAssemblyContaining<RegisterRequestValidator>();
 

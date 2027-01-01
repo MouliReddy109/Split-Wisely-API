@@ -32,14 +32,17 @@ public class UsersController : ControllerBase
     private readonly IExpoPushService _expoPush;
     private readonly AppDbContext _db;
     private readonly IEmailNotificationDispatcher _emailDispatcher;
+    private readonly AdminBroadcastDispatcher _broadcastDispatcher;
 
     public UsersController(
         UserManager<ApplicationUser> userManager, ICurrentUserService currentUser,
         IRefreshTokenService refreshService, IOtpService otpService, IEmailService emailService,
-        IExpoPushService expoPush, AppDbContext db, IEmailNotificationDispatcher emailDispatcher)
+        IExpoPushService expoPush, AppDbContext db, IEmailNotificationDispatcher emailDispatcher,
+        AdminBroadcastDispatcher broadcastDispatcher)
     {
         _userManager = userManager; _currentUser = currentUser; _refreshService = refreshService;
-        _otpService = otpService; _emailService = emailService; _expoPush = expoPush; _db = db; _emailDispatcher = emailDispatcher;
+        _otpService = otpService; _emailService = emailService; _expoPush = expoPush; _db = db;
+        _emailDispatcher = emailDispatcher; _broadcastDispatcher = broadcastDispatcher;
     }
 
     [HttpGet("me")]
@@ -436,7 +439,8 @@ public class UsersController : ControllerBase
         string Message,
         string NotificationType = "system_announcement",
         bool SendPush = true,
-        bool SendEmail = false);
+        bool SendEmail = false,
+        DateTime? ScheduledForUtc = null);
 
     [Authorize(Roles = "SuperAdmin")]
     [HttpGet("admin/admins")]
@@ -644,87 +648,14 @@ public class UsersController : ControllerBase
         if (kind != "system_announcement" && kind != "digest" && kind != "product_updates")
             return BadRequest(ApiResponse<object>.Fail("Invalid notification type. Use 'system_announcement', 'digest', or 'product_updates'."));
 
-        var title = req.Title.Trim();
-        var message = req.Message.Trim();
-
-        var activeUsers = await _db.Users.AsNoTracking()
-            .Where(u => !u.IsDeleted && u.IsActive && u.IsRegistered)
-            .Select(u => new
-            {
-                u.Id,
-                u.Email,
-                Name = u.FullName ?? u.Email ?? "Member",
-                u.ExpoPushToken,
-            })
-            .ToListAsync();
-
-        if (kind != "system_announcement")
+        DateTime? scheduledUtc = null;
+        if (req.ScheduledForUtc.HasValue)
         {
-            var settingsMap = await _db.UserEmailSettings.AsNoTracking()
-                .ToDictionaryAsync(s => s.UserId);
-
-            activeUsers = activeUsers.Where(u =>
-            {
-                if (!settingsMap.TryGetValue(u.Id, out var s)) return true; // default is ON
-                return kind == "digest" ? s.MonthlySummary : s.MajorProductUpdates;
-            }).ToList();
-        }
-
-        var pushCount = 0;
-        var pushFailed = 0;
-        var emailCount = 0;
-
-        if (req.SendPush)
-        {
-            var tokens = activeUsers
-                .Where(u => !string.IsNullOrWhiteSpace(u.ExpoPushToken))
-                .Select(u => u.ExpoPushToken!)
-                .Distinct()
-                .ToList();
-
-            if (tokens.Count > 0)
-            {
-                var pushResult = await _expoPush.SendToUsersAsync(tokens, title, message, "miscellaneous", new { route = "/(tabs)/activity" });
-                pushCount = pushResult.Accepted;
-                pushFailed = pushResult.Failed;
-
-                if (pushResult.InvalidTokens.Count > 0)
-                {
-                    var staleUsers = await _db.Users
-                        .Where(u => u.ExpoPushToken != null && pushResult.InvalidTokens.Contains(u.ExpoPushToken))
-                        .ToListAsync();
-                    foreach (var su in staleUsers)
-                    {
-                        su.ExpoPushToken = null;
-                    }
-                    if (staleUsers.Count > 0)
-                    {
-                        await _db.SaveChangesAsync();
-                    }
-                }
-            }
-        }
-
-        if (req.SendEmail)
-        {
-            var recipients = activeUsers
-                .Where(u => !string.IsNullOrWhiteSpace(u.Email))
-                .GroupBy(u => u.Email!, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.First())
-                .ToList();
-
-            foreach (var r in recipients)
-            {
-                try
-                {
-                    await _emailService.SendNotificationEmailAsync(r.Email!, r.Name, $"Split Wisely: {title}", title, message);
-                    emailCount++;
-                }
-                catch
-                {
-                    // Continue delivering to remaining users even if one address fails
-                }
-            }
+            scheduledUtc = req.ScheduledForUtc.Value.Kind == DateTimeKind.Utc
+                ? req.ScheduledForUtc.Value
+                : req.ScheduledForUtc.Value.ToUniversalTime();
+            if (scheduledUtc.Value <= DateTime.UtcNow.AddMinutes(-1))
+                return BadRequest(ApiResponse<object>.Fail("Scheduled date and time must be in the future."));
         }
 
         var senderId = _currentUser.UserId!.Value;
@@ -738,29 +669,44 @@ public class UsersController : ControllerBase
             SentByUserId = senderId,
             SentByEmail = senderEmail,
             NotificationType = kind,
-            Title = title,
-            Message = message,
+            Title = req.Title.Trim(),
+            Message = req.Message.Trim(),
             SendPush = req.SendPush,
             SendEmail = req.SendEmail,
-            MatchedUsers = activeUsers.Count,
-            PushRecipients = pushCount,
-            EmailRecipients = emailCount,
+            Status = scheduledUtc.HasValue ? "scheduled" : "processing",
+            ScheduledForUtc = scheduledUtc,
             CreatedAt = DateTime.UtcNow,
         };
         _db.AdminBroadcasts.Add(record);
         await _db.SaveChangesAsync();
 
+        if (scheduledUtc.HasValue)
+        {
+            return Ok(ApiResponse<object>.Ok(
+                new
+                {
+                    id = record.Id,
+                    status = record.Status,
+                    scheduledForUtc = record.ScheduledForUtc,
+                    notificationType = kind,
+                },
+                "Notification scheduled."));
+        }
+
+        await _broadcastDispatcher.DispatchAsync(record);
+
         return Ok(ApiResponse<object>.Ok(
             new
             {
                 id = record.Id,
+                status = record.Status,
                 notificationType = kind,
-                matchedUsers = activeUsers.Count,
-                pushRecipients = pushCount,
-                pushFailed,
-                emailRecipients = emailCount,
+                matchedUsers = record.MatchedUsers,
+                pushRecipients = record.PushRecipients,
+                pushFailed = record.PushFailed,
+                emailRecipients = record.EmailRecipients,
             },
-            $"Broadcast sent (Matched: {activeUsers.Count}, Push accepted: {pushCount}{(pushFailed > 0 ? $", Push failed: {pushFailed}" : "")}, Email: {emailCount})."));
+            $"Broadcast sent (Matched: {record.MatchedUsers}, Push accepted: {record.PushRecipients}{(record.PushFailed > 0 ? $", Push failed: {record.PushFailed}" : "")}, Email: {record.EmailRecipients})."));
     }
 
     [Authorize(Roles = "Admin,SuperAdmin")]
@@ -779,14 +725,33 @@ public class UsersController : ControllerBase
                 message = b.Message,
                 sendPush = b.SendPush,
                 sendEmail = b.SendEmail,
+                status = b.Status,
+                scheduledForUtc = b.ScheduledForUtc,
+                sentAtUtc = b.SentAtUtc,
                 matchedUsers = b.MatchedUsers,
                 pushRecipients = b.PushRecipients,
+                pushFailed = b.PushFailed,
                 emailRecipients = b.EmailRecipients,
                 createdAt = b.CreatedAt,
             })
             .ToListAsync();
 
         return Ok(ApiResponse<object>.Ok(items));
+    }
+
+    [Authorize(Roles = "Admin,SuperAdmin")]
+    [HttpDelete("admin/broadcast-notifications/{id:guid}")]
+    public async Task<ActionResult<ApiResponse<object>>> CancelScheduledBroadcast(Guid id)
+    {
+        var item = await _db.AdminBroadcasts.FirstOrDefaultAsync(b => b.Id == id);
+        if (item == null)
+            return NotFound(ApiResponse<object>.Fail("Broadcast not found."));
+        if (item.Status != "scheduled")
+            return BadRequest(ApiResponse<object>.Fail("Only scheduled notifications can be cancelled."));
+
+        item.Status = "cancelled";
+        await _db.SaveChangesAsync();
+        return Ok(ApiResponse<object>.Ok(new { cancelled = true }, "Scheduled notification cancelled."));
     }
 
     internal static string? NormalizePhoneE164(string? raw)
