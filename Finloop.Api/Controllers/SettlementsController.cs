@@ -18,7 +18,8 @@ public record CreateSettlementRequest(
     Guid ToUserId,
     long AmountPaise,
     string Currency = "INR",
-    string Method = "UPI"
+    string Method = "UPI",
+    DateTime? SettledAt = null
 );
 
 public record UpdateSettlementApprovalPreferencesRequest(
@@ -163,7 +164,7 @@ public class SettlementsController : ControllerBase
             CreatedByUserId = uid,
             ReviewedByUserId = autoApprove ? approverId : null,
             ReviewedAt = autoApprove ? DateTime.UtcNow : null,
-            SettledAt = DateTime.UtcNow,
+            SettledAt = req.SettledAt?.ToUniversalTime() ?? DateTime.UtcNow,
         };
 
         _db.Settlements.Add(settlement);
