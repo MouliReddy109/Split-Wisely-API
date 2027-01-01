@@ -33,16 +33,18 @@ public class UsersController : ControllerBase
     private readonly AppDbContext _db;
     private readonly IEmailNotificationDispatcher _emailDispatcher;
     private readonly AdminBroadcastDispatcher _broadcastDispatcher;
+    private readonly BroadcastScheduleSignal _scheduleSignal;
 
     public UsersController(
         UserManager<ApplicationUser> userManager, ICurrentUserService currentUser,
         IRefreshTokenService refreshService, IOtpService otpService, IEmailService emailService,
         IExpoPushService expoPush, AppDbContext db, IEmailNotificationDispatcher emailDispatcher,
-        AdminBroadcastDispatcher broadcastDispatcher)
+        AdminBroadcastDispatcher broadcastDispatcher, BroadcastScheduleSignal scheduleSignal)
     {
         _userManager = userManager; _currentUser = currentUser; _refreshService = refreshService;
         _otpService = otpService; _emailService = emailService; _expoPush = expoPush; _db = db;
         _emailDispatcher = emailDispatcher; _broadcastDispatcher = broadcastDispatcher;
+        _scheduleSignal = scheduleSignal;
     }
 
     [HttpGet("me")]
@@ -682,6 +684,7 @@ public class UsersController : ControllerBase
 
         if (scheduledUtc.HasValue)
         {
+            _scheduleSignal.NotifyChanged();
             return Ok(ApiResponse<object>.Ok(
                 new
                 {
@@ -751,6 +754,7 @@ public class UsersController : ControllerBase
 
         item.Status = "cancelled";
         await _db.SaveChangesAsync();
+        _scheduleSignal.NotifyChanged();
         return Ok(ApiResponse<object>.Ok(new { cancelled = true }, "Scheduled notification cancelled."));
     }
 

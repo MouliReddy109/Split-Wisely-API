@@ -124,16 +124,44 @@ public class AdminBroadcastDispatcher
     }
 }
 
+public class BroadcastScheduleSignal
+{
+    private readonly object _lock = new();
+    private CancellationTokenSource _cts = new();
+
+    public CancellationToken CurrentToken
+    {
+        get
+        {
+            lock (_lock) return _cts.Token;
+        }
+    }
+
+    public void NotifyChanged()
+    {
+        lock (_lock)
+        {
+            var prev = _cts;
+            _cts = new CancellationTokenSource();
+            try { prev.Cancel(); } catch { }
+            prev.Dispose();
+        }
+    }
+}
+
 public class AdminBroadcastBackgroundService : BackgroundService
 {
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly BroadcastScheduleSignal _signal;
     private readonly ILogger<AdminBroadcastBackgroundService> _logger;
 
     public AdminBroadcastBackgroundService(
         IServiceScopeFactory scopeFactory,
+        BroadcastScheduleSignal signal,
         ILogger<AdminBroadcastBackgroundService> logger)
     {
         _scopeFactory = scopeFactory;
+        _signal = signal;
         _logger = logger;
     }
 
@@ -141,7 +169,7 @@ public class AdminBroadcastBackgroundService : BackgroundService
     {
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+            await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken);
         }
         catch (OperationCanceledException)
         {
@@ -150,9 +178,10 @@ public class AdminBroadcastBackgroundService : BackgroundService
 
         while (!stoppingToken.IsCancellationRequested)
         {
+            DateTime? nextScheduledUtc = null;
             try
             {
-                await ProcessDueBroadcastsAsync(stoppingToken);
+                nextScheduledUtc = await ProcessDueAndGetNextAsync(stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -161,11 +190,34 @@ public class AdminBroadcastBackgroundService : BackgroundService
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error in AdminBroadcastBackgroundService");
+                // Retry in 5 minutes if DB was temporarily unreachable
+                nextScheduledUtc = DateTime.UtcNow.AddMinutes(5);
             }
 
+            TimeSpan waitDelay;
+            if (nextScheduledUtc == null)
+            {
+                // No scheduled broadcasts: sleep until a new one is created/changed
+                waitDelay = Timeout.InfiniteTimeSpan;
+            }
+            else
+            {
+                var remaining = nextScheduledUtc.Value - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero)
+                    continue;
+                // Task.Delay max is ~24.8 days (int.MaxValue ms)
+                var maxDelay = TimeSpan.FromDays(20);
+                waitDelay = remaining > maxDelay ? maxDelay : remaining;
+            }
+
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, _signal.CurrentToken);
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+                await Task.Delay(waitDelay, linkedCts.Token);
+            }
+            catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested)
+            {
+                // Woken up early because a scheduled broadcast was added or cancelled
             }
             catch (OperationCanceledException)
             {
@@ -174,7 +226,7 @@ public class AdminBroadcastBackgroundService : BackgroundService
         }
     }
 
-    private async Task ProcessDueBroadcastsAsync(CancellationToken ct)
+    private async Task<DateTime?> ProcessDueAndGetNextAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -187,28 +239,32 @@ public class AdminBroadcastBackgroundService : BackgroundService
             .Take(10)
             .ToListAsync(ct);
 
-        if (due.Count == 0) return;
-
-        // Mark processing first so concurrent ticks or restarts won't double-send
-        foreach (var item in due)
+        if (due.Count > 0)
         {
-            item.Status = "processing";
-        }
-        await db.SaveChangesAsync(ct);
+            foreach (var item in due)
+                item.Status = "processing";
+            await db.SaveChangesAsync(ct);
 
-        foreach (var item in due)
-        {
-            try
+            foreach (var item in due)
             {
-                await dispatcher.DispatchAsync(item, ct);
-                _logger.LogInformation("Dispatched scheduled broadcast {Id} ({Title})", item.Id, item.Title);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to dispatch scheduled broadcast {Id}", item.Id);
-                item.Status = "failed";
-                await db.SaveChangesAsync(ct);
+                try
+                {
+                    await dispatcher.DispatchAsync(item, ct);
+                    _logger.LogInformation("Dispatched scheduled broadcast {Id} ({Title})", item.Id, item.Title);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to dispatch scheduled broadcast {Id}", item.Id);
+                    item.Status = "failed";
+                    await db.SaveChangesAsync(ct);
+                }
             }
         }
+
+        return await db.AdminBroadcasts.AsNoTracking()
+            .Where(b => b.Status == "scheduled" && b.ScheduledForUtc != null)
+            .OrderBy(b => b.ScheduledForUtc)
+            .Select(b => b.ScheduledForUtc)
+            .FirstOrDefaultAsync(ct);
     }
 }
