@@ -293,6 +293,44 @@ public class GroupsController : ControllerBase
         return Ok(ApiResponse<object>.Ok(groups));
     }
 
+    [HttpGet("{id:guid}")]
+    [HasPermission(AppPermissions.GroupsManage)]
+    public async Task<IActionResult> GetById(Guid id)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var group = await _db.Groups
+            .AsNoTracking()
+            .Where(g => g.Id == id && !g.IsDeleted && g.Members.Any(m => m.UserId == uid))
+            .Select(g => new
+            {
+                g.Id,
+                g.Name,
+                g.Type,
+                g.CreatedBy,
+                g.SettleUpDate,
+                g.SimplifyDebts,
+                g.IsLocked,
+                g.Whiteboard,
+                g.CreatedAt,
+                Members = g.Members
+                    .OrderBy(m => m.JoinedAt)
+                    .Select(m => new
+                    {
+                        m.GroupId,
+                        m.UserId,
+                        m.Role,
+                        m.JoinedAt,
+                        FullName = m.User != null ? (m.User.FullName ?? m.User.PhoneNumber ?? m.User.Email) : null,
+                        Email = m.User != null ? m.User.Email : null,
+                        Phone = m.User != null ? m.User.PhoneNumber : null
+                    })
+                    .ToList()
+            })
+            .FirstOrDefaultAsync();
+        if (group == null) return NotFound(ApiResponse<object>.Fail("Group not found."));
+        return Ok(ApiResponse<object>.Ok(group));
+    }
+
     [HttpPost]
     [HasPermission(AppPermissions.GroupsManage)]
     public async Task<IActionResult> Create(CreateGroupRequest req)
