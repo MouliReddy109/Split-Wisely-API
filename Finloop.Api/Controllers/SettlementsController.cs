@@ -148,7 +148,7 @@ public class SettlementsController : ControllerBase
                 .ToListAsync();
             var memberRule = prefs.FirstOrDefault(p => p.PayerUserId == uid);
             var groupRule = prefs.FirstOrDefault(p => p.PayerUserId == null);
-            autoApprove = memberRule?.AutoApprove ?? groupRule?.AutoApprove ?? false;
+            autoApprove = memberRule?.AutoApprove ?? groupRule?.AutoApprove ?? true;
         }
 
         var settlement = new Settlement
@@ -270,7 +270,7 @@ public class SettlementsController : ControllerBase
 
         return Ok(ApiResponse<object>.Ok(new
         {
-            allMembersAutoApprove = groupRule?.AutoApprove ?? false,
+            allMembersAutoApprove = groupRule?.AutoApprove ?? true,
             memberOverrides,
         }));
     }

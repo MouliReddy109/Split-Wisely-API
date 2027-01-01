@@ -7,7 +7,7 @@ public class Group : BaseAuditableEntity
     public string Name { get; set; } = string.Empty;
     public string Type { get; set; } = "trip";
     public DateTime? SettleUpDate { get; set; }
-    public bool SimplifyDebts { get; set; } = true;
+    public bool SimplifyDebts { get; set; } = false;
     public bool IsLocked { get; set; } = false;
     public string? Whiteboard { get; set; }
     public string? ShareToken { get; set; }
@@ -156,7 +156,7 @@ public class SettlementApprovalPreference
     public Guid GroupId { get; set; }
     public Guid ReceiverUserId { get; set; }
     public Guid? PayerUserId { get; set; }
-    public bool AutoApprove { get; set; } = false;
+    public bool AutoApprove { get; set; } = true;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 
