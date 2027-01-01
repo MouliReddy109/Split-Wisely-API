@@ -28,6 +28,8 @@ public record UpdateSettlementApprovalPreferencesRequest(
     Dictionary<Guid, bool>? MemberOverrides = null
 );
 
+public record UpdateSettlementDateRequest(DateTime SettledAt);
+
 [Authorize]
 [ApiController]
 [ApiVersion("1.0")]
@@ -331,6 +333,40 @@ public class SettlementsController : ControllerBase
             allMembersAutoApprove = req.AllMembersAutoApprove,
             memberOverrides = req.MemberOverrides ?? new Dictionary<Guid, bool>(),
         }, "Settlement approval preferences updated"));
+    }
+
+    [HttpPut("{id:guid}/date")]
+    [HasPermission(AppPermissions.ExpensesWrite)]
+    public async Task<ActionResult<ApiResponse<Settlement>>> UpdateDate(Guid id, [FromBody] UpdateSettlementDateRequest req)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var settlement = await _db.Settlements.FirstOrDefaultAsync(s => s.Id == id);
+        if (settlement == null)
+            return NotFound(ApiResponse<Settlement>.Fail("Settlement not found."));
+
+        if (settlement.GroupId.HasValue)
+        {
+            var isMember = await _db.GroupMembers
+                .AsNoTracking()
+                .AnyAsync(gm => gm.GroupId == settlement.GroupId.Value && gm.UserId == uid);
+            if (!isMember) return Forbid();
+        }
+        else if (settlement.FromUserId != uid && settlement.ToUserId != uid && settlement.CreatedByUserId != uid)
+        {
+            return Forbid();
+        }
+
+        var targetUtc = req.SettledAt.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(req.SettledAt, DateTimeKind.Utc)
+            : req.SettledAt.ToUniversalTime();
+
+        if (targetUtc.Date > DateTime.UtcNow.AddHours(14).Date)
+            return BadRequest(ApiResponse<Settlement>.Fail("Payment date cannot be in the future."));
+
+        settlement.SettledAt = targetUtc;
+        await _db.SaveChangesAsync();
+
+        return Ok(ApiResponse<Settlement>.Ok(settlement, "Payment date updated."));
     }
 
     [HttpPost("{id:guid}/approve")]
