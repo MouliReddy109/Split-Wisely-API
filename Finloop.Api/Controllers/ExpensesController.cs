@@ -45,8 +45,18 @@ public class ExpensesController : ControllerBase
         [FromQuery] bool? personalOnly)
     {
         var uid = _currentUser.UserId!.Value;
+        var memberGroupIds = await _db.GroupMembers
+            .AsNoTracking()
+            .Where(gm => gm.UserId == uid)
+            .Select(gm => gm.GroupId)
+            .ToListAsync();
+
         var q = _db.Expenses.Include(e => e.Splits).AsNoTracking()
-            .Where(e => e.CreatedBy == uid || e.PaidByUserId == uid || e.Splits.Any(s => s.UserId == uid));
+            .Where(e =>
+                e.CreatedBy == uid ||
+                e.PaidByUserId == uid ||
+                e.Splits.Any(s => s.UserId == uid) ||
+                (e.GroupId.HasValue && memberGroupIds.Contains(e.GroupId.Value)));
 
         if (personalOnly == true) q = q.Where(e => e.GroupId == null && e.Splits.Count <= 1);
         if (groupId.HasValue) q = q.Where(e => e.GroupId == groupId.Value);
