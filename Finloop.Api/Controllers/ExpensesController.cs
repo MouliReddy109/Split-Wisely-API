@@ -544,17 +544,6 @@ public class ExpensesController : ControllerBase
             {
                 await _expoPush.SendToUsersAsync(tokens, title, body, "expenses", new { route = $"/groups/{group.Id}" });
             }
-
-            var memberIds = group.Members.Select(m => m.UserId).Distinct().ToList();
-            if (memberIds.Count > 0)
-            {
-                await _emailDispatcher.NotifyUsersByPreferenceAsync(
-                    memberIds,
-                    s => s.ExpenseAdded || s.ExpenseEditedOrDeleted,
-                    $"Split Wisely · {group.Name}: {title}",
-                    title,
-                    body);
-            }
         }
         catch { }
     }
