@@ -24,6 +24,16 @@ public static class DatabaseSeeder
                 ALTER TABLE "Groups" ADD COLUMN IF NOT EXISTS "BudgetCurrency" text NULL;
                 ALTER TABLE "Groups" ADD COLUMN IF NOT EXISTS "BudgetAlert80Sent" boolean NOT NULL DEFAULT false;
                 ALTER TABLE "Groups" ADD COLUMN IF NOT EXISTS "BudgetAlert100Sent" boolean NOT NULL DEFAULT false;
+                CREATE TABLE IF NOT EXISTS "ExpenseComments" (
+                    "Id" uuid NOT NULL PRIMARY KEY,
+                    "ExpenseId" uuid NOT NULL REFERENCES "Expenses"("Id") ON DELETE CASCADE,
+                    "UserId" uuid NOT NULL,
+                    "AuthorName" text NOT NULL DEFAULT '',
+                    "Body" text NOT NULL DEFAULT '',
+                    "CreatedAt" timestamp with time zone NOT NULL DEFAULT NOW(),
+                    "IsDeleted" boolean NOT NULL DEFAULT false
+                );
+                CREATE INDEX IF NOT EXISTS "IX_ExpenseComments_ExpenseId" ON "ExpenseComments" ("ExpenseId");
                 """);
         }
 

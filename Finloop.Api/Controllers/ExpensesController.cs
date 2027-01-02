@@ -393,6 +393,152 @@ public class ExpensesController : ControllerBase
         return Ok(ApiResponse<object>.Ok(new { }, "Expense deleted"));
     }
 
+    public record CreateExpenseCommentRequest(string Body);
+    public record ExpenseCommentDto(Guid Id, Guid ExpenseId, Guid UserId, string AuthorName, string? AvatarUrl, string Body, DateTime CreatedAt);
+
+    private sealed record AuthorInfo(string? FullName, string? Email, string? AvatarUrl);
+
+    [HttpGet("{id:guid}/comments")]
+    [HasPermission(AppPermissions.ExpensesRead)]
+    public async Task<ActionResult<ApiResponse<List<ExpenseCommentDto>>>> GetComments(Guid id)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var expense = await _db.Expenses
+            .AsNoTracking()
+            .Include(e => e.Splits)
+            .FirstOrDefaultAsync(e => e.Id == id && !e.IsDeleted);
+        if (expense == null) return NotFound(ApiResponse<List<ExpenseCommentDto>>.Fail("Expense not found."));
+
+        var hasAccess = expense.CreatedBy == uid ||
+            expense.PaidByUserId == uid ||
+            expense.Splits.Any(s => s.UserId == uid) ||
+            (expense.GroupId.HasValue && await _db.GroupMembers.AsNoTracking().AnyAsync(gm => gm.GroupId == expense.GroupId.Value && gm.UserId == uid));
+        if (!hasAccess) return Forbid();
+
+        var rawComments = await _db.ExpenseComments
+            .AsNoTracking()
+            .Where(c => c.ExpenseId == id && !c.IsDeleted)
+            .OrderBy(c => c.CreatedAt)
+            .ToListAsync();
+
+        var authorIds = rawComments.Select(c => c.UserId).Distinct().ToList();
+        var authors = authorIds.Count > 0
+            ? await _db.Users.AsNoTracking()
+                .Where(u => authorIds.Contains(u.Id))
+                .ToDictionaryAsync(u => u.Id, u => new AuthorInfo(u.FullName, u.Email, u.AvatarUrl))
+            : new Dictionary<Guid, AuthorInfo>();
+
+        var result = rawComments.Select(c =>
+        {
+            var hasAuthor = authors.TryGetValue(c.UserId, out var u);
+            var displayName = !string.IsNullOrWhiteSpace(c.AuthorName)
+                ? c.AuthorName
+                : (hasAuthor ? (u!.FullName ?? u.Email) : null) ?? "Member";
+            var avatar = hasAuthor ? u!.AvatarUrl : null;
+            return new ExpenseCommentDto(c.Id, c.ExpenseId, c.UserId, displayName, avatar, c.Body, c.CreatedAt);
+        }).ToList();
+
+        return Ok(ApiResponse<List<ExpenseCommentDto>>.Ok(result));
+    }
+
+    [HttpPost("{id:guid}/comments")]
+    [HasPermission(AppPermissions.ExpensesRead)]
+    public async Task<ActionResult<ApiResponse<ExpenseCommentDto>>> AddComment(Guid id, [FromBody] CreateExpenseCommentRequest req)
+    {
+        var bodyText = (req.Body ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(bodyText))
+            return BadRequest(ApiResponse<ExpenseCommentDto>.Fail("Comment cannot be empty."));
+        if (bodyText.Length > 500)
+            bodyText = bodyText[..500];
+
+        var uid = _currentUser.UserId!.Value;
+        var expense = await _db.Expenses
+            .AsNoTracking()
+            .Include(e => e.Splits)
+            .FirstOrDefaultAsync(e => e.Id == id && !e.IsDeleted);
+        if (expense == null) return NotFound(ApiResponse<ExpenseCommentDto>.Fail("Expense not found."));
+
+        var hasAccess = expense.CreatedBy == uid ||
+            expense.PaidByUserId == uid ||
+            expense.Splits.Any(s => s.UserId == uid) ||
+            (expense.GroupId.HasValue && await _db.GroupMembers.AsNoTracking().AnyAsync(gm => gm.GroupId == expense.GroupId.Value && gm.UserId == uid));
+        if (!hasAccess) return Forbid();
+
+        var actor = await _db.Users.AsNoTracking()
+            .Where(u => u.Id == uid)
+            .Select(u => new { Name = u.FullName ?? u.Email ?? "Member", u.AvatarUrl })
+            .FirstOrDefaultAsync();
+        var authorName = actor?.Name ?? "Member";
+
+        var comment = new ExpenseComment
+        {
+            ExpenseId = id,
+            UserId = uid,
+            AuthorName = authorName,
+            Body = bodyText,
+            CreatedAt = DateTime.UtcNow,
+        };
+        _db.ExpenseComments.Add(comment);
+        await _db.SaveChangesAsync();
+
+        // Notify other group members / expense participants via push
+        try
+        {
+            var notifyUserIds = new HashSet<Guid>(expense.Splits.Select(s => s.UserId))
+            {
+                expense.PaidByUserId
+            };
+            if (expense.CreatedBy.HasValue) notifyUserIds.Add(expense.CreatedBy.Value);
+            if (expense.GroupId.HasValue)
+            {
+                var groupMemberIds = await _db.GroupMembers.AsNoTracking()
+                    .Where(gm => gm.GroupId == expense.GroupId.Value)
+                    .Select(gm => gm.UserId)
+                    .ToListAsync();
+                foreach (var mid in groupMemberIds) notifyUserIds.Add(mid);
+            }
+            notifyUserIds.Remove(uid);
+
+            if (notifyUserIds.Count > 0)
+            {
+                var tokens = await _db.Users.AsNoTracking()
+                    .Where(u => notifyUserIds.Contains(u.Id) && !string.IsNullOrWhiteSpace(u.ExpoPushToken))
+                    .Select(u => u.ExpoPushToken!)
+                    .Distinct()
+                    .ToListAsync();
+                if (tokens.Count > 0)
+                {
+                    var preview = bodyText.Length > 100 ? bodyText[..97] + "..." : bodyText;
+                    await _expoPush.SendToUsersAsync(
+                        tokens,
+                        $"{authorName} commented on \"{expense.Title}\"",
+                        preview,
+                        "expenses",
+                        new { route = $"/expenses/{id}", expenseId = id });
+                }
+            }
+        }
+        catch { }
+
+        return Ok(ApiResponse<ExpenseCommentDto>.Ok(
+            new ExpenseCommentDto(comment.Id, comment.ExpenseId, comment.UserId, authorName, actor?.AvatarUrl, comment.Body, comment.CreatedAt),
+            "Comment added"));
+    }
+
+    [HttpDelete("{id:guid}/comments/{commentId:guid}")]
+    [HasPermission(AppPermissions.ExpensesRead)]
+    public async Task<ActionResult<ApiResponse<object>>> DeleteComment(Guid id, Guid commentId)
+    {
+        var uid = _currentUser.UserId!.Value;
+        var comment = await _db.ExpenseComments.FirstOrDefaultAsync(c => c.Id == commentId && c.ExpenseId == id && !c.IsDeleted);
+        if (comment == null) return NotFound(ApiResponse<object>.Fail("Comment not found."));
+        if (comment.UserId != uid) return Forbid();
+
+        comment.IsDeleted = true;
+        await _db.SaveChangesAsync();
+        return Ok(ApiResponse<object>.Ok(new { id = commentId }, "Comment deleted"));
+    }
+
     private sealed record ExpenseTicketDetails(
         string Title,
         string Currency,

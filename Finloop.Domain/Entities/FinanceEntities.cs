@@ -59,6 +59,18 @@ public class ExpenseSplit
     public long PaidPaise { get; set; }
 }
 
+public class ExpenseComment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ExpenseId { get; set; }
+    public Expense Expense { get; set; } = null!;
+    public Guid UserId { get; set; }
+    public string AuthorName { get; set; } = string.Empty;
+    public string Body { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public bool IsDeleted { get; set; } = false;
+}
+
 public class RecurringPayment : BaseAuditableEntity
 {
     public Guid UserId { get; set; }
