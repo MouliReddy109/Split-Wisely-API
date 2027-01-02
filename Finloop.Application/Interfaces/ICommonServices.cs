@@ -24,6 +24,7 @@ public interface IEmailService
     Task SendPasswordChangedNotificationAsync(string toEmail, string fullName);
     Task SendNewDeviceLoginAlertAsync(string toEmail, string fullName, string deviceInfo, string ipAddress, DateTime loginTimeUtc);
     Task SendNotificationEmailAsync(string toEmail, string fullName, string subject, string headline, string bodyText);
+    Task SendHtmlEmailAsync(string toEmail, string subject, string htmlBody);
 }
 
 public record ExpoPushResult(int Attempted, int Accepted, int Failed, IReadOnlyList<string> InvalidTokens);

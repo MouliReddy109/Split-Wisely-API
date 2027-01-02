@@ -175,6 +175,9 @@ public class SmtpEmailService : IEmailService
             $"<div style='font-family:sans-serif;max-width:560px;margin:0 auto;padding:16px'><h2 style='color:#5B21B6;margin-bottom:8px'>{safeHeadline}</h2><p>Hi {safeName},</p><p style='line-height:1.5'>{safeBody}</p><hr style='border:none;border-top:1px solid #E5E7EB;margin:20px 0'/><p style='font-size:12px;color:#6B7280'>You can manage your email preferences anytime in Split Wisely &rarr; Account &rarr; Email Settings.</p></div>");
     }
 
+    public Task SendHtmlEmailAsync(string toEmail, string subject, string htmlBody) =>
+        SendHtmlAsync(toEmail, subject, htmlBody);
+
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
 
     private async Task SendHtmlAsync(string to, string subject, string htmlBody)
