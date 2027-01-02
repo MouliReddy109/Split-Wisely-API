@@ -479,7 +479,10 @@ public class ExpensesController : ControllerBase
                     emailBody);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[BUDGET_ALERT_ERROR] Group {groupId}: {ex}");
+        }
     }
 
     private async Task CheckGroupBudgetAlertsAsync(Guid? groupId, string expenseCurrency)
@@ -545,6 +548,9 @@ public class ExpensesController : ControllerBase
                 await _expoPush.SendToUsersAsync(tokens, title, body, "expenses", new { route = $"/groups/{group.Id}" });
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[BUDGET_ALERT_ERROR] Group {groupId}: {ex}");
+        }
     }
 }
