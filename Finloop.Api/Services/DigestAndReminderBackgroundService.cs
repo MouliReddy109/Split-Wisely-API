@@ -109,7 +109,10 @@ public class DigestAndReminderBackgroundService : BackgroundService
                 .AnyAsync(i => i.UserId == item.UserId && i.IdempotencyKey == key, ct);
             if (alreadySent) continue;
 
-            var major = (item.AmountPaise / 100m).ToString("0.##");
+            var culture = string.Equals(item.Currency, "INR", StringComparison.OrdinalIgnoreCase)
+                ? CultureInfo.GetCultureInfo("en-IN")
+                : CultureInfo.GetCultureInfo("en-US");
+            var major = (item.AmountPaise / 100m).ToString("#,##0.00", culture);
             await emailService.SendNotificationEmailAsync(
                 user.Email!,
                 user.FullName,

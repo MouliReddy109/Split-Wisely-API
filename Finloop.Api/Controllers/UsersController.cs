@@ -14,6 +14,7 @@ using Finloop.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace Finloop.Api.Controllers;
@@ -115,6 +116,7 @@ public class UsersController : ControllerBase
     }
 
     [HttpPost("me/change-email/request")]
+    [EnableRateLimiting("otp-strict")]
     public async Task<ActionResult<ApiResponse<object>>> RequestEmailChange(RequestEmailChangeDto req)
     {
         var user = await _userManager.FindByIdAsync(_currentUser.UserId!.Value.ToString()) ?? throw new NotFoundException("User not found.");
@@ -123,11 +125,14 @@ public class UsersController : ControllerBase
         if (await _userManager.FindByEmailAsync(newEmail) != null) throw new ConflictException("Email address is already in use.");
 
         var otp = await _otpService.GenerateAsync(user.Id, "EmailChange", TimeSpan.FromMinutes(15), newEmail);
-        await _emailService.SendEmailVerificationAsync(newEmail, user.FullName, otp, $"https://finloop.app/confirm-email?code={otp}");
+        var config = HttpContext.RequestServices.GetService<IConfiguration>();
+        var webBaseUrl = (config?["Frontend:WebUrl"] ?? config?["WebAppUrl"] ?? "https://split-wisely-zvlv.onrender.com").TrimEnd('/');
+        await _emailService.SendEmailVerificationAsync(newEmail, user.FullName, otp, $"{webBaseUrl}/confirm-email?code={otp}");
         return Ok(ApiResponse<object>.Ok(new { }, "Verification code sent to your new email address."));
     }
 
     [HttpPost("me/change-email/confirm")]
+    [EnableRateLimiting("otp-strict")]
     public async Task<ActionResult<ApiResponse<UserProfileDto>>> ConfirmEmailChange(ConfirmEmailChangeDto req)
     {
         var user = await _userManager.FindByIdAsync(_currentUser.UserId!.Value.ToString()) ?? throw new NotFoundException("User not found.");

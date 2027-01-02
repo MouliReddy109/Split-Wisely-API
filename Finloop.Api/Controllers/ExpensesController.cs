@@ -1,3 +1,4 @@
+using System.Globalization;
 using Asp.Versioning;
 using Finloop.Api.Authorization;
 using Finloop.Api.Services;
@@ -446,7 +447,10 @@ public class ExpensesController : ControllerBase
 
                 if (ticket != null)
                 {
-                    var major = (ticket.AmountPaise / 100m).ToString("0.##");
+                    var culture = string.Equals(ticket.Currency, "INR", StringComparison.OrdinalIgnoreCase)
+                        ? CultureInfo.GetCultureInfo("en-IN")
+                        : CultureInfo.GetCultureInfo("en-US");
+                    var major = (ticket.AmountPaise / 100m).ToString("#,##0.00", culture);
                     var lines = new List<string>
                     {
                         $"Group: {groupName}",
