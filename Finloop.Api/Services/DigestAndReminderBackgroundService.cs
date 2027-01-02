@@ -148,8 +148,7 @@ public class DigestAndReminderBackgroundService : BackgroundService
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var emailService = scope.ServiceProvider.GetRequiredService<IEmailService>();
 
-        var config = scope.ServiceProvider.GetService<IConfiguration>();
-        var webBaseUrl = (config?["Frontend:WebUrl"] ?? config?["WebAppUrl"] ?? "https://split-wisely-zvlv.onrender.com").TrimEnd('/');
+        var webBaseUrl = WebUrlHelper.GetWebBaseUrl(scope.ServiceProvider.GetService<IConfiguration>());
 
         var users = await db.Users
             .AsNoTracking()

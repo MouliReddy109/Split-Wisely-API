@@ -125,8 +125,7 @@ public class UsersController : ControllerBase
         if (await _userManager.FindByEmailAsync(newEmail) != null) throw new ConflictException("Email address is already in use.");
 
         var otp = await _otpService.GenerateAsync(user.Id, "EmailChange", TimeSpan.FromMinutes(15), newEmail);
-        var config = HttpContext.RequestServices.GetService<IConfiguration>();
-        var webBaseUrl = (config?["Frontend:WebUrl"] ?? config?["WebAppUrl"] ?? "https://split-wisely-zvlv.onrender.com").TrimEnd('/');
+        var webBaseUrl = WebUrlHelper.GetWebBaseUrl(HttpContext.RequestServices.GetService<IConfiguration>());
         await _emailService.SendEmailVerificationAsync(newEmail, user.FullName, otp, $"{webBaseUrl}/confirm-email?code={otp}");
         return Ok(ApiResponse<object>.Ok(new { }, "Verification code sent to your new email address."));
     }
@@ -298,8 +297,9 @@ public class UsersController : ControllerBase
                 await _userManager.UpdateAsync(existing);
             }
 
+            var existingBaseUrl = WebUrlHelper.GetWebBaseUrl(HttpContext.RequestServices.GetService<IConfiguration>());
             var existingToken = existing.InviteToken ?? string.Empty;
-            var existingUrl = $"https://split-wisely-zvlv.onrender.com/join?invite={existingToken}";
+            var existingUrl = $"{existingBaseUrl}/join?invite={existingToken}";
             var visibleExistingEmail = existing.Email != null && existing.Email.EndsWith("@invite.spliwisely.local", StringComparison.OrdinalIgnoreCase)
                 ? null
                 : existing.Email;
@@ -332,7 +332,8 @@ public class UsersController : ControllerBase
 
         if (await _db.Roles.AnyAsync(r => r.NormalizedName == "USER")) await _userManager.AddToRoleAsync(placeholder, "User");
 
-        var inviteUrl = $"https://split-wisely-zvlv.onrender.com/join?invite={token}";
+        var webBaseUrl = WebUrlHelper.GetWebBaseUrl(HttpContext.RequestServices.GetService<IConfiguration>());
+        var inviteUrl = $"{webBaseUrl}/join?invite={token}";
         return Ok(ApiResponse<InviteUserResponse>.Ok(new InviteUserResponse(
             placeholder.Id, placeholder.FullName, placeholder.PhoneNumber, cleanEmail, token, inviteUrl, false), "Invite created"));
     }
