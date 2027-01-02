@@ -38,8 +38,8 @@ public class CreateExpenseRequest
 }
 public record CreateRecurringRequest(Guid? GroupId, string Title, string Category, long AmountPaise, string Currency, bool IsVariableAmount, string Frequency, DateTime NextDueDate, int? TotalInstallments);
 public record MarkPaidRequest(long? OverrideAmountPaise, DateTime? PaidDate);
-public record CreateGroupRequest(string Name, string Type, List<Guid> MemberIds, DateTime? SettleUpDate, bool SimplifyDebts = false, bool IsLocked = false, string? Whiteboard = null, string? WhiteboardSource = null);
-public record UpdateGroupRequest(string? Name, string? Type, List<Guid>? MemberIds, DateTime? SettleUpDate, bool? SimplifyDebts, bool? IsLocked, string? Whiteboard = null, string? WhiteboardSource = null);
+public record CreateGroupRequest(string Name, string Type, List<Guid> MemberIds, DateTime? SettleUpDate, bool SimplifyDebts = false, bool IsLocked = false, string? Whiteboard = null, string? WhiteboardSource = null, long? BudgetPaise = null, string? BudgetCurrency = null);
+public record UpdateGroupRequest(string? Name, string? Type, List<Guid>? MemberIds, DateTime? SettleUpDate, bool? SimplifyDebts, bool? IsLocked, string? Whiteboard = null, string? WhiteboardSource = null, long? BudgetPaise = null, string? BudgetCurrency = null, bool? ClearBudget = null);
 public record MatchContactsRequest(List<string>? Phones, List<string>? Emails);
 public record MatchedContactDto(Guid UserId, string FullName, string? Phone, string? Email, string? AvatarUrl);
 public record InviteUserRequest(string FullName, string? Phone, string? Email);

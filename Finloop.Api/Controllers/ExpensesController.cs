@@ -224,6 +224,7 @@ public class ExpensesController : ControllerBase
                     expense.Notes,
                     expense.ReceiptCount,
                     "Added"));
+            await CheckGroupBudgetAlertsAsync(expense.GroupId, expense.Currency);
         }
 
         return Ok(ApiResponse<Expense>.Ok(expense, "Expense created"));
@@ -346,6 +347,7 @@ public class ExpensesController : ControllerBase
                     expense.ReceiptCount,
                     "Updated",
                     changesSummary));
+            await CheckGroupBudgetAlertsAsync(expense.GroupId, expense.Currency);
         }
 
         return Ok(ApiResponse<Expense>.Ok(expense, "Expense updated"));
@@ -475,6 +477,83 @@ public class ExpensesController : ControllerBase
                     emailSubject,
                     emailHeadline,
                     emailBody);
+            }
+        }
+        catch { }
+    }
+
+    private async Task CheckGroupBudgetAlertsAsync(Guid? groupId, string expenseCurrency)
+    {
+        if (!groupId.HasValue) return;
+        try
+        {
+            var group = await _db.Groups
+                .Include(g => g.Members)
+                .ThenInclude(m => m.User)
+                .FirstOrDefaultAsync(g => g.Id == groupId.Value && !g.IsDeleted);
+            if (group == null || group.BudgetPaise is not > 0) return;
+
+            var budgetCurr = string.IsNullOrWhiteSpace(group.BudgetCurrency) ? "INR" : group.BudgetCurrency.Trim().ToUpperInvariant();
+            if (!string.Equals(budgetCurr, expenseCurrency, StringComparison.OrdinalIgnoreCase)) return;
+
+            var totalSpentPaise = await _db.Expenses
+                .AsNoTracking()
+                .Where(e => !e.IsDeleted && e.GroupId == groupId.Value && e.Currency == budgetCurr)
+                .SumAsync(e => (long?)e.AmountPaise) ?? 0;
+
+            var pct = (totalSpentPaise * 100.0) / group.BudgetPaise.Value;
+            if (pct < 80) return;
+
+            var hit100 = pct >= 100;
+            if (hit100 && group.BudgetAlert100Sent) return;
+            if (!hit100 && group.BudgetAlert80Sent) return;
+
+            if (hit100)
+            {
+                group.BudgetAlert100Sent = true;
+                group.BudgetAlert80Sent = true;
+            }
+            else
+            {
+                group.BudgetAlert80Sent = true;
+            }
+            await _db.SaveChangesAsync();
+
+            var culture = string.Equals(budgetCurr, "INR", StringComparison.OrdinalIgnoreCase)
+                ? CultureInfo.GetCultureInfo("en-IN")
+                : CultureInfo.GetCultureInfo("en-US");
+            var symbol = string.Equals(budgetCurr, "INR", StringComparison.OrdinalIgnoreCase) ? "₹" : $"{budgetCurr} ";
+            var spentStr = $"{symbol}{(totalSpentPaise / 100m).ToString("#,##0.00", culture)}";
+            var budgetStr = $"{symbol}{(group.BudgetPaise.Value / 100m).ToString("#,##0.00", culture)}";
+            var roundedPct = Math.Round(pct);
+
+            var title = hit100
+                ? "Budget Limit Reached (100%)"
+                : $"Budget Alert ({roundedPct}%)";
+            var body = hit100
+                ? $"{group.Name} has reached {roundedPct}% of its {budgetStr} budget ({spentStr} spent)."
+                : $"{group.Name} has used {roundedPct}% of its {budgetStr} budget ({spentStr} spent).";
+
+            var tokens = group.Members
+                .Select(m => m.User?.ExpoPushToken)
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .Select(t => t!)
+                .Distinct()
+                .ToList();
+            if (tokens.Count > 0)
+            {
+                await _expoPush.SendToUsersAsync(tokens, title, body, "expenses", new { route = $"/groups/{group.Id}" });
+            }
+
+            var memberIds = group.Members.Select(m => m.UserId).Distinct().ToList();
+            if (memberIds.Count > 0)
+            {
+                await _emailDispatcher.NotifyUsersByPreferenceAsync(
+                    memberIds,
+                    s => s.ExpenseAdded || s.ExpenseEditedOrDeleted,
+                    $"Split Wisely · {group.Name}: {title}",
+                    title,
+                    body);
             }
         }
         catch { }

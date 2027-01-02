@@ -274,6 +274,8 @@ public class GroupsController : ControllerBase
                 g.SimplifyDebts,
                 g.IsLocked,
                 g.Whiteboard,
+                g.BudgetPaise,
+                g.BudgetCurrency,
                 g.CreatedAt,
                 Members = g.Members
                     .OrderBy(m => m.JoinedAt)
@@ -311,6 +313,8 @@ public class GroupsController : ControllerBase
                 g.SimplifyDebts,
                 g.IsLocked,
                 g.Whiteboard,
+                g.BudgetPaise,
+                g.BudgetCurrency,
                 g.CreatedAt,
                 Members = g.Members
                     .OrderBy(m => m.JoinedAt)
@@ -350,6 +354,10 @@ public class GroupsController : ControllerBase
             SimplifyDebts = req.SimplifyDebts,
             IsLocked = req.IsLocked,
             Whiteboard = string.IsNullOrWhiteSpace(req.Whiteboard) ? null : req.Whiteboard.Trim(),
+            BudgetPaise = req.BudgetPaise is > 0 ? req.BudgetPaise : null,
+            BudgetCurrency = req.BudgetPaise is > 0
+                ? (string.IsNullOrWhiteSpace(req.BudgetCurrency) ? "INR" : req.BudgetCurrency.Trim().ToUpperInvariant())
+                : null,
             Members = validMemberIds.Select(mId => new GroupMember
             {
                 UserId = mId,
@@ -463,6 +471,27 @@ public class GroupsController : ControllerBase
 
         if (req.IsLocked.HasValue)
             group.IsLocked = req.IsLocked.Value;
+
+        if (req.ClearBudget == true || (req.BudgetPaise.HasValue && req.BudgetPaise.Value <= 0))
+        {
+            group.BudgetPaise = null;
+            group.BudgetCurrency = null;
+            group.BudgetAlert80Sent = false;
+            group.BudgetAlert100Sent = false;
+        }
+        else if (req.BudgetPaise.HasValue && req.BudgetPaise.Value > 0)
+        {
+            var nextCurr = string.IsNullOrWhiteSpace(req.BudgetCurrency)
+                ? (group.BudgetCurrency ?? "INR")
+                : req.BudgetCurrency.Trim().ToUpperInvariant();
+            if (group.BudgetPaise != req.BudgetPaise.Value || !string.Equals(group.BudgetCurrency, nextCurr, StringComparison.OrdinalIgnoreCase))
+            {
+                group.BudgetPaise = req.BudgetPaise.Value;
+                group.BudgetCurrency = nextCurr;
+                group.BudgetAlert80Sent = false;
+                group.BudgetAlert100Sent = false;
+            }
+        }
 
         if (req.Whiteboard != null)
         {

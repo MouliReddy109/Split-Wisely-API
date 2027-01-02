@@ -17,6 +17,16 @@ public static class DatabaseSeeder
         //await db.Database.EnsureCreatedAsync();
         await db.Database.MigrateAsync();
 
+        if (db.Database.IsNpgsql())
+        {
+            await db.Database.ExecuteSqlRawAsync("""
+                ALTER TABLE "Groups" ADD COLUMN IF NOT EXISTS "BudgetPaise" bigint NULL;
+                ALTER TABLE "Groups" ADD COLUMN IF NOT EXISTS "BudgetCurrency" text NULL;
+                ALTER TABLE "Groups" ADD COLUMN IF NOT EXISTS "BudgetAlert80Sent" boolean NOT NULL DEFAULT false;
+                ALTER TABLE "Groups" ADD COLUMN IF NOT EXISTS "BudgetAlert100Sent" boolean NOT NULL DEFAULT false;
+                """);
+        }
+
 
         foreach (var (code, module, desc) in AppPermissions.All)
         {

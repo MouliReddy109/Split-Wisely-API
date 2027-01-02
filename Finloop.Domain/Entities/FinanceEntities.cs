@@ -11,6 +11,10 @@ public class Group : BaseAuditableEntity
     public bool IsLocked { get; set; } = false;
     public string? Whiteboard { get; set; }
     public string? ShareToken { get; set; }
+    public long? BudgetPaise { get; set; }
+    public string? BudgetCurrency { get; set; }
+    public bool BudgetAlert80Sent { get; set; } = false;
+    public bool BudgetAlert100Sent { get; set; } = false;
     public ICollection<GroupMember> Members { get; set; } = new List<GroupMember>();
     public ICollection<Expense> Expenses { get; set; } = new List<Expense>();
     public ICollection<GroupWhiteboardHistory> WhiteboardHistories { get; set; } = new List<GroupWhiteboardHistory>();
